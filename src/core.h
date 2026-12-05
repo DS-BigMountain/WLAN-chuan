@@ -23,7 +23,7 @@ namespace chuan {
 class SegmentConnections;
 namespace diagnostic { class Log; }
 namespace archive { struct Artifact; struct Plan; }
-inline constexpr wchar_t Version[] = L"2.5.0";
+inline constexpr wchar_t Version[] = L"2.6.0";
 inline constexpr unsigned short DefaultPort = 45871;
 inline constexpr unsigned short DefaultDiscoveryPort = 45872;
 namespace fs = std::filesystem;
@@ -66,10 +66,14 @@ struct Peer {
     std::wstring owner;
     bool reachable = true;
     std::string platform;
+    bool online = true;
+    bool history = false;
+    uint64_t lastTransferAt = 0;
 };
 inline std::wstring PeerLabel(const Peer &peer){if(peer.browser)return peer.platform=="mobile-web"?L"手机 Web":peer.platform=="desktop-web"?L"电脑 Web":L"Web";return peer.platform=="windows"?L"Win 客户端":peer.platform=="android"?L"Android 端":L"客户端";}
 inline constexpr uint64_t BrowserPresenceGrace = 5ull * 60 * 1000;
-inline bool PeerSeenRecently(const Peer &peer,uint64_t now){return now-peer.seen<(peer.browser&&peer.owner.empty()?BrowserPresenceGrace:6000);}
+inline constexpr uint64_t NativePresenceGrace = 12000;
+inline bool PeerSeenRecently(const Peer &peer,uint64_t now){return now-peer.seen<(peer.browser&&peer.owner.empty()?BrowserPresenceGrace:NativePresenceGrace);}
 enum class State { Queued, Waiting, Running, Completed, Cancelled, Failed, Rejected };
 std::wstring StateText(State state, bool receiving);
 struct OfferItem {
@@ -181,6 +185,9 @@ class Engine {
         std::atomic<bool> retryExpired{false};
         std::wstring targetId;
         std::wstring senderName;
+        std::string senderIp, senderPlatform;
+        unsigned short senderPort = 0;
+        bool waitingOnline = false;
         bool direct = false;
         bool directParallel = false;
         std::string directOrigin, directSenderIp, directSenderInstance, directToken;
@@ -231,6 +238,29 @@ class Engine {
     std::wstring notice_;
     std::mutex mutex_, workersMutex_, socketsMutex_;
     std::vector<Peer> peers_;
+    std::map<std::wstring, Peer> historyPeers_;
+    struct SendItem {
+        fs::path path;
+        std::wstring relative;
+        std::shared_ptr<Job> job;
+        std::shared_ptr<archive::Plan> archive;
+    };
+    struct OfflineBatch {
+        std::wstring targetId;
+        Peer targetSnapshot;
+        Config cfg;
+        std::vector<SendItem> files;
+        std::vector<OfferItem> manifest;
+        uint64_t lastProbeAt = 0;
+    };
+    std::vector<OfflineBatch> offlineBatches_;
+    void LoadHistoryPeers();
+    std::vector<Peer> SnapshotHistoryPeersLocked() const;
+    void SaveHistoryPeers(const std::vector<Peer> &history) const;
+    void RecordHistoryPeerFromJobLocked(const std::shared_ptr<Job> &job, std::vector<Peer> &toSave);
+    bool RefreshHistoryPeerLocked(const Peer &peer, std::vector<Peer> &toSave);
+    void StartSendBatch(const Peer &peer, const Config &cfg, std::vector<SendItem> files, std::vector<OfferItem> manifest);
+    void TriggerOfflineBatches();
     std::vector<std::shared_ptr<Job>> jobs_;
     std::map<uint64_t, WebFile> webFiles_;
     std::map<uint64_t, WebFile> directFiles_;

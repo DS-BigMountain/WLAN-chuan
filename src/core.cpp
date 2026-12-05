@@ -31,7 +31,7 @@ thread_local std::string directBatchKey;
 thread_local std::string directBatchOwner;
 bool PermanentTransferFailure(const std::wstring &message){
     return message.find(L"同名文件")!=std::wstring::npos||message.find(L"类型冲突")!=std::wstring::npos||
-        message.find(L"原文件已保留")!=std::wstring::npos||message.find(L"源文件")!=std::wstring::npos||message.find(L"文件路径已变更")!=std::wstring::npos;
+        message.find(L"原文件已保留")!=std::wstring::npos||message.find(L"源文件")!=std::wstring::npos||message.find(L"文件路径已变更")!=std::wstring::npos||message.find(L"目标路径越界")!=std::wstring::npos;
 }
 uint64_t Now() {
     return GetTickCount64();
@@ -920,6 +920,7 @@ bool Engine::Start(std::wstring &error) {
     error.clear();
     if (!warning.empty()) Notice(warning);
     if (config_.name.empty()) config_.name = HostNameLocked();
+    LoadHistoryPeers();
     {
         std::error_code ec;
         const auto relayDir = config_.dataDir / L"relay";
@@ -951,8 +952,10 @@ void Engine::Stop() {
         std::lock_guard lock(mutex_);
         for (auto &j : jobs_) {
             j->cancel = true;
+            j->waitingOnline = false;
             j->cv.notify_all();
         }
+        offlineBatches_.clear();
     }
     {
         std::lock_guard lock(socketsMutex_);
@@ -1054,7 +1057,23 @@ Snapshot Engine::GetSnapshot(const std::string &browserClient) {
     out.ping = ping_;
     out.boundPort = boundPort_;
     out.notice = notice_;
-    for (auto &p : peers_) if (p.reachable) out.peers.push_back(p);
+    std::set<std::wstring> onlineIds;
+    for (auto &p : peers_) if (p.reachable) {
+        auto copy = p;
+        copy.online = true;
+        copy.history = historyPeers_.contains(p.id);
+        onlineIds.insert(p.id);
+        out.peers.push_back(std::move(copy));
+    }
+    for (const auto &[id, saved] : historyPeers_) {
+        if (onlineIds.contains(id)) continue;
+        if (saved.browser && !config_.shareSoftware) continue;
+        auto copy = saved;
+        copy.online = false;
+        copy.reachable = false;
+        copy.history = true;
+        out.peers.push_back(std::move(copy));
+    }
     for (auto &n : networks_) {
         out.addresses.push_back(n.text);
         out.interfaces.push_back({n.text, n.name, n.virtualAdapter});
@@ -1237,7 +1256,7 @@ void Engine::DiscoveryLoop() {
             peer.seen = it->seen;
             peer.reachable = it->reachable;
             peer.platform = it->platform;
-            if (it->reachable && it->port == p && Now() - it->seen < 6000 && it->ip != ip)
+            if (it->reachable && it->port == p && Now() - it->seen < NativePresenceGrace && it->ip != ip)
                 peer.ip = it->ip;
             *it = peer;
         }
@@ -1250,13 +1269,25 @@ void Engine::ServerLoop() {
         if (Now() - probeAt > 2000) {
             probeAt = Now();
             CleanRelay();
+            TriggerOfflineBatches();
             std::vector<Peer> manual;
+            std::vector<Peer> historyProbes;
             {
                 std::lock_guard lock(mutex_);
+                const auto now = Now();
                 for (auto &p : peers_)
                     if (!p.browser && !probing_.contains(p.id)) {
                         manual.push_back(p); probing_.insert(p.id);
                     }
+                for (auto &batch : offlineBatches_) {
+                    const auto &target = batch.targetSnapshot;
+                    if (target.browser || target.ip.empty() || !IsLocalLocked(target.ip)) continue;
+                    const bool tracked = std::any_of(peers_.begin(), peers_.end(), [&](const auto &p) { return p.id == target.id; });
+                    if (tracked || probing_.contains(target.id) || (batch.lastProbeAt && now - batch.lastProbeAt < 4000)) continue;
+                    batch.lastProbeAt = now;
+                    probing_.insert(target.id);
+                    historyProbes.push_back(target);
+                }
                 ExpireLocked();
             }
             for (auto p : manual)
@@ -1266,9 +1297,16 @@ void Engine::ServerLoop() {
                         std::lock_guard lock(mutex_);
                         std::erase_if(peers_, [&](auto &candidate) {
                             return candidate.id == p.id && candidate.manual && candidate.seen == p.seen &&
-                                   Now() - candidate.seen >= 6000;
+                                   Now() - candidate.seen >= NativePresenceGrace;
                         });
                     } else { SyncMesh(p); }
+                    { std::lock_guard lock(mutex_); probing_.erase(p.id); }
+                })) { std::lock_guard lock(mutex_); probing_.erase(p.id); }
+            for (auto p : historyProbes)
+                if (!Launch([this, p] {
+                    std::wstring error;
+                    if (AddPeer(p.ip + ":" + std::to_string(p.port), error))
+                        SyncMesh(p);
                     { std::lock_guard lock(mutex_); probing_.erase(p.id); }
                 })) { std::lock_guard lock(mutex_); probing_.erase(p.id); }
         }
@@ -1514,21 +1552,27 @@ void Engine::ObserveNative(const std::map<std::string, std::string> &h, const st
     if (id.empty() || id.size() > 64 || id.starts_with(L"web:") || name.size() > 64 ||
         name.find_first_of(L"\r\n|") != std::wstring::npos || !ValidPort(Wide(Get(h, "x-chuan-port")), port))
         return;
-    std::lock_guard lock(mutex_);
-    if (id == config_.id)
-        return;
-    auto found = std::find_if(peers_.begin(), peers_.end(), [&](auto &p) { return p.id == id; });
-    auto platform=Get(h,"x-chuan-platform");
-    const std::string resolvedPlatform=platform=="windows"||platform=="android"?platform:found!=peers_.end()?found->platform:"";
-    const std::wstring fallbackName = resolvedPlatform=="android" ? L"Android 手机" : resolvedPlatform=="windows" ? L"Windows 电脑" : Wide(ip);
-    Peer peer{id, name.empty() ? (found != peers_.end() && !found->name.empty() ? found->name : fallbackName) : name, ip, port, Now(), true};
-    peer.platform=resolvedPlatform;
-    if (found != peers_.end()) {
-        if (found->reachable && found->port == port && Now() - found->seen < 6000 && found->ip != ip)
-            peer.ip = found->ip;
-        *found = peer;
-    } else if (peers_.size() < 128)
-        peers_.push_back(peer);
+    std::vector<Peer> historyToSave;
+    {
+        std::lock_guard lock(mutex_);
+        if (id == config_.id)
+            return;
+        auto found = std::find_if(peers_.begin(), peers_.end(), [&](auto &p) { return p.id == id; });
+        auto platform=Get(h,"x-chuan-platform");
+        const std::string resolvedPlatform=platform=="windows"||platform=="android"?platform:found!=peers_.end()?found->platform:"";
+        const std::wstring fallbackName = resolvedPlatform=="android" ? L"Android 手机" : resolvedPlatform=="windows" ? L"Windows 电脑" : Wide(ip);
+        Peer peer{id, name.empty() ? (found != peers_.end() && !found->name.empty() ? found->name : fallbackName) : name, ip, port, Now(), true};
+        peer.platform=resolvedPlatform;
+        if (found != peers_.end()) {
+            if (found->reachable && found->port == port && Now() - found->seen < NativePresenceGrace && found->ip != ip)
+                peer.ip = found->ip;
+            *found = peer;
+        } else if (peers_.size() < 128)
+            peers_.push_back(peer);
+        RefreshHistoryPeerLocked(peer, historyToSave);
+    }
+    if (!historyToSave.empty()) SaveHistoryPeers(historyToSave);
+    TriggerOfflineBatches();
 }
 bool Engine::HandleWeb(SOCKET s, const std::string &ip, const std::string &method, const std::string &path,
                        const std::map<std::string, std::string> &h) {
@@ -1801,7 +1845,7 @@ bool Engine::HandleWeb(SOCKET s, const std::string &ip, const std::string &metho
             auto snapshot = GetSnapshot();
             auto peerId = Wide(Unhex(Get(h, "x-chuan-peer")));
             auto peer = std::find_if(snapshot.peers.begin(), snapshot.peers.end(),
-                                     [&](auto &p) { return p.id == peerId; });
+                                     [&](auto &p) { return p.id == peerId && p.online; });
             if (peer == snapshot.peers.end()) {
                 Reply(s, 409, "Conflict", Utf8(L"目标设备不在线"));
                 return true;
@@ -1927,7 +1971,7 @@ bool Engine::HandleWeb(SOCKET s, const std::string &ip, const std::string &metho
         { std::lock_guard lock(mutex_);
           newSession = !browsers_.contains(client);
           std::wstring leader = config_.id;
-          for (auto &p : peers_) if (!p.browser && p.reachable && Now() - p.seen < 6000 && p.id < leader) {
+          for (auto &p : peers_) if (!p.browser && p.reachable && Now() - p.seen < NativePresenceGrace && p.id < leader) {
               leader = p.id; coordinator = p;
           } }
         if (newSession && !coordinator.id.empty()) SyncMesh(coordinator);
@@ -1936,6 +1980,7 @@ bool Engine::HandleWeb(SOCKET s, const std::string &ip, const std::string &metho
             Reply(s, 400, "Bad Request"); return true;
         }
         BrowserSession session;
+        std::vector<Peer> historyToSave;
         {
             std::lock_guard lock(mutex_);
             if (!browsers_.contains(client) && browsers_.size() >= 128) {
@@ -1955,7 +2000,7 @@ bool Engine::HandleWeb(SOCKET s, const std::string &ip, const std::string &metho
                 if (browsers_.size() >= 128) { Reply(s, 503, "Service Unavailable"); return true; }
             }
             auto &current = browsers_[client];
-            if (current.id.empty()) { current.id = L"web:" + Guid(); current.token = Hex(Utf8(Guid())); }
+            if (current.id.empty()) { current.id = L"web:" + Wide(client); current.token = Hex(Utf8(Guid())); }
             current.name = name;
             current.ip = ip;
             current.origin = "http://" + host;
@@ -1980,8 +2025,11 @@ bool Engine::HandleWeb(SOCKET s, const std::string &ip, const std::string &metho
             auto found = std::find_if(peers_.begin(), peers_.end(), [&](auto &p) { return p.id == peer.id; });
             if (found != peers_.end()) *found = peer;
             else { peers_.push_back(peer); refresh_ = true; }
+            RefreshHistoryPeerLocked(peer, historyToSave);
             session = current;
         }
+        if (!historyToSave.empty()) SaveHistoryPeers(historyToSave);
+        TriggerOfflineBatches();
         ResolveHostNameAsync(ip);
         if (newSession && !coordinator.id.empty()) SyncMesh(coordinator);
         auto snapshot = GetSnapshot(client);
@@ -2002,7 +2050,7 @@ bool Engine::HandleWeb(SOCKET s, const std::string &ip, const std::string &metho
             << ",\"hostNote\":" << Json(Utf8(session.notes[hostIp])) << ",\"peers\":[";
         bool comma = false;
         for (auto &p : snapshot.peers) {
-            if (p.id == session.id)
+            if (!p.online || p.id == session.id)
                 continue;
             if (comma)
                 out << ',';
@@ -2372,20 +2420,190 @@ void Engine::TraceJobLocked(const std::shared_ptr<Job> &j,bool sample){
     if(changed){j->traceAt=tick;j->tracePhase=j->view.activity;j->traceState=static_cast<int>(j->view.state);j->traceError=j->view.error;}
     j->traceSample=tick;j->traceBytes=j->view.done;
 }
+uint64_t EpochMs() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count());
+}
+void Engine::LoadHistoryPeers() {
+    fs::path filePath;
+    std::wstring selfId;
+    {
+        std::lock_guard lock(mutex_);
+        filePath = config_.dataDir / L"history_peers.tsv";
+        selfId = config_.id;
+    }
+    std::ifstream in(filePath, std::ios::binary);
+    if (!in) return;
+    std::map<std::wstring, Peer> loaded;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        std::vector<std::string> cols;
+        size_t pos = 0;
+        for (;;) {
+            auto tab = line.find('\t', pos);
+            if (tab == std::string::npos) { cols.push_back(line.substr(pos)); break; }
+            cols.push_back(line.substr(pos, tab - pos));
+            pos = tab + 1;
+        }
+        if (cols.size() < 9) continue;
+        Peer peer;
+        peer.id = Wide(Unhex(cols[0]));
+        peer.name = Wide(Unhex(cols[1]));
+        peer.ip = cols[2];
+        unsigned short port = 0;
+        if (peer.id.empty() || peer.id.size() > 64 || peer.id == selfId ||
+            peer.name.size() > 64 || !ValidPort(Wide(cols[3]), port))
+            continue;
+        in_addr parsed{};
+        if (InetPtonA(AF_INET, peer.ip.c_str(), &parsed) != 1) continue;
+        peer.port = port;
+        peer.browser = cols[4] == "1";
+        peer.platform = cols[5];
+        peer.directoryReceive = cols[6] == "1";
+        peer.gateway = cols[7];
+        peer.owner = Wide(Unhex(cols[8]));
+        if (cols.size() >= 10) Number(cols[9], peer.lastTransferAt);
+        if (peer.name.empty()) peer.name = Wide(peer.ip);
+        peer.online = false;
+        peer.reachable = false;
+        peer.history = true;
+        loaded[peer.id] = std::move(peer);
+    }
+    std::lock_guard lock(mutex_);
+    historyPeers_ = std::move(loaded);
+}
+std::vector<Peer> Engine::SnapshotHistoryPeersLocked() const {
+    std::vector<Peer> list;
+    list.reserve(historyPeers_.size());
+    for (const auto &[id, peer] : historyPeers_) list.push_back(peer);
+    std::sort(list.begin(), list.end(), [](const Peer &a, const Peer &b) {
+        return a.lastTransferAt != b.lastTransferAt ? a.lastTransferAt > b.lastTransferAt : a.id < b.id;
+    });
+    if (list.size() > 64) list.resize(64);
+    return list;
+}
+void Engine::SaveHistoryPeers(const std::vector<Peer> &history) const {
+    fs::path dir;
+    {
+        // config_.dataDir is stable after Start()
+        dir = config_.dataDir;
+    }
+    if (dir.empty()) return;
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const auto target = dir / L"history_peers.tsv";
+    const auto temp = dir / (L".history_peers-" + Guid() + L".tmp");
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        for (const auto &p : history) {
+            out << Hex(Utf8(p.id)) << '\t'
+                << Hex(Utf8(p.name)) << '\t'
+                << p.ip << '\t'
+                << p.port << '\t'
+                << (p.browser ? '1' : '0') << '\t'
+                << p.platform << '\t'
+                << (p.directoryReceive ? '1' : '0') << '\t'
+                << p.gateway << '\t'
+                << Hex(Utf8(p.owner)) << '\t'
+                << p.lastTransferAt << '\n';
+        }
+        out.flush();
+        if (!out) { fs::remove(temp, ec); return; }
+    }
+    if (!MoveFileExW(Win32Path(temp).c_str(), Win32Path(target).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        fs::remove(temp, ec);
+}
+bool Engine::RefreshHistoryPeerLocked(const Peer &peer, std::vector<Peer> &toSave) {
+    auto it = historyPeers_.find(peer.id);
+    if (it == historyPeers_.end()) return false;
+    auto &saved = it->second;
+    bool changed = false;
+    if (!peer.name.empty() && saved.name != peer.name) { saved.name = peer.name; changed = true; }
+    if (!peer.ip.empty() && saved.ip != peer.ip) { saved.ip = peer.ip; changed = true; }
+    if (peer.port && saved.port != peer.port) { saved.port = peer.port; changed = true; }
+    if (saved.browser != peer.browser) { saved.browser = peer.browser; changed = true; }
+    if (!peer.platform.empty() && saved.platform != peer.platform) { saved.platform = peer.platform; changed = true; }
+    if (saved.directoryReceive != peer.directoryReceive) { saved.directoryReceive = peer.directoryReceive; changed = true; }
+    if (saved.gateway != peer.gateway) { saved.gateway = peer.gateway; changed = true; }
+    if (saved.owner != peer.owner) { saved.owner = peer.owner; changed = true; }
+    if (changed) toSave = SnapshotHistoryPeersLocked();
+    return changed;
+}
+void Engine::RecordHistoryPeerFromJobLocked(const std::shared_ptr<Job> &j, std::vector<Peer> &toSave) {
+    if (!j || j->view.requestOnly || j->staging) return;
+    Peer resolved;
+    bool found = false;
+    if (!j->view.receiving) {
+        if (!j->targetId.empty()) {
+            auto it = std::find_if(peers_.begin(), peers_.end(), [&](const Peer &p) { return p.id == j->targetId; });
+            if (it != peers_.end()) { resolved = *it; found = true; }
+            else if (auto hit = historyPeers_.find(j->targetId); hit != historyPeers_.end()) { resolved = hit->second; found = true; }
+        }
+    } else {
+        if (!j->webClient.empty()) {
+            if (auto bit = browsers_.find(j->webClient); bit != browsers_.end() && !bit->second.id.empty()) {
+                const auto &s = bit->second;
+                resolved.id = s.id;
+                resolved.name = BrowserNameLocked(s);
+                resolved.ip = s.ip;
+                resolved.port = boundPort_ ? boundPort_ : config_.port;
+                resolved.browser = true;
+                resolved.platform = s.platform;
+                resolved.directoryReceive = s.directoryReceive;
+                found = true;
+            }
+        } else if (!j->nativeOwner.empty()) {
+            const auto id = Wide(Unhex(j->nativeOwner));
+            if (!id.empty() && id != config_.id) {
+                auto it = std::find_if(peers_.begin(), peers_.end(), [&](const Peer &p) { return p.id == id; });
+                if (it != peers_.end()) {
+                    resolved = *it;
+                    found = true;
+                } else if (!j->senderIp.empty()) {
+                    resolved.id = id;
+                    resolved.name = j->senderName.empty() ? Wide(j->senderIp) : j->senderName;
+                    resolved.ip = j->senderIp;
+                    resolved.port = j->senderPort ? j->senderPort : DefaultPort;
+                    resolved.browser = false;
+                    resolved.platform = j->senderPlatform == "windows" || j->senderPlatform == "android" ? j->senderPlatform : "";
+                    found = true;
+                }
+            }
+        }
+    }
+    if (!found || resolved.id.empty() || resolved.id == config_.id || resolved.ip.empty()) return;
+    resolved.online = false;
+    resolved.reachable = false;
+    resolved.history = true;
+    resolved.lastTransferAt = EpochMs();
+    historyPeers_[resolved.id] = resolved;
+    if (historyPeers_.size() > 64) {
+        auto keep = SnapshotHistoryPeersLocked();
+        historyPeers_.clear();
+        for (auto &p : keep) historyPeers_[p.id] = p;
+    }
+    toSave = SnapshotHistoryPeersLocked();
+}
 void Engine::SetState(const std::shared_ptr<Job> &j, State s, const std::wstring &error) {
     bool pushDirect = false;
+    std::vector<Peer> historyToSave;
     {
         std::lock_guard lock(mutex_);
         if(j->cancel&&s<State::Completed)s=State::Cancelled;
         if(j->retryExpired&&s!=State::Completed&&s!=State::Cancelled){s=State::Failed;j->view.activity.clear();}
         if (s==State::Running && j->view.state!=State::Running) j->view.started=Now();
-        if(s==State::Completed||s==State::Cancelled){j->paused=false;j->remotePaused=false;j->view.paused=false;}
+        if(s==State::Completed||s==State::Cancelled){j->paused=false;j->remotePaused=false;j->view.paused=false;j->waitingOnline=false;}
         j->view.state = s;
         j->view.error = j->retryExpired&&s==State::Failed?L"传输失败超时（自动重试已达 30 秒）":error;
         if (s >= State::Completed) { j->finishedAt = Now(); j->view.awaitingApproval = false; j->view.activity.clear(); }
+        if (s == State::Completed) RecordHistoryPeerFromJobLocked(j, historyToSave);
         TraceJobLocked(j);j->cv.notify_all();
         pushDirect = j->directOutgoing;
     }
+    if (!historyToSave.empty()) SaveHistoryPeers(historyToSave);
     if (pushDirect) PushDirectStatus(j);
 }
 void Engine::Progress(const std::shared_ptr<Job> &j, uint64_t done) {
@@ -2497,7 +2715,7 @@ void Engine::ReceiveUpload(SOCKET s, const std::map<std::string, std::string> &h
             Reply(s, 409, "Conflict", Utf8(L"浏览器接收文件需要批次审批")); return;
         }
         auto snapshot = GetSnapshot();
-        auto found = std::find_if(snapshot.peers.begin(), snapshot.peers.end(), [&](auto &p) { return p.id == recipientId && p.browser && p.owner.empty(); });
+        auto found = std::find_if(snapshot.peers.begin(), snapshot.peers.end(), [&](auto &p) { return p.id == recipientId && p.browser && p.owner.empty() && p.online; });
         if (browser || found == snapshot.peers.end() || !cfg.shareSoftware) { Reply(s, 409, "Conflict"); return; }
         browserPeer = *found;
         std::lock_guard lock(mutex_);
@@ -2511,7 +2729,7 @@ void Engine::ReceiveUpload(SOCKET s, const std::map<std::string, std::string> &h
     bool staging = !directUploadMode && browser && !target.empty() && target != cfg.id;
     if (staging) {
         auto snapshot = GetSnapshot();
-        if (std::none_of(snapshot.peers.begin(), snapshot.peers.end(), [&](auto &p) { return p.id == target; })) {
+        if (std::none_of(snapshot.peers.begin(), snapshot.peers.end(), [&](auto &p) { return p.id == target && p.online; })) {
             Reply(s, 409, "Conflict", Utf8(L"目标设备不在线")); return;
         }
     }
@@ -2627,6 +2845,10 @@ void Engine::ReceiveUpload(SOCKET s, const std::map<std::string, std::string> &h
         j->staging = staging || !recipientId.empty();
         if (!recipientClient.empty()) j->recipient = recipientClient;
         j->targetId = target; j->senderName = sender;
+        j->senderIp = ip;
+        j->senderPlatform = Get(h, "x-chuan-platform");
+        unsigned short senderPort = 0;
+        if (ValidPort(Wide(Get(h, "x-chuan-port")), senderPort)) j->senderPort = senderPort;
         if (browser && !directUploadMode) {
             j->staging = staging;
             j->webClient = Get(h, "x-chuan-client");
@@ -3160,103 +3382,29 @@ void Engine::SendOne(const Peer &peer, const fs::path &path, const std::wstring 
     }
     if(trace)trace->Sample(true);ReleaseSocket(s);
 }
-void Engine::SendFiles(const Peer &peer, const std::vector<fs::path> &input,bool forceZip) {
-    if (!running_ || !IsLocal(peer.ip)) {
-        Notice(L"目标设备必须位于当前局域网");
-        return;
-    }
-    {
-        auto snapshot = GetSnapshot();
-        if (std::none_of(snapshot.peers.begin(), snapshot.peers.end(), [&](auto &p) { return p.id == peer.id; })) {
-            Notice(L"目标设备已离线，请重新选择在线设备"); return;
-        }
-    }
-    struct Item {
-        fs::path path;
-        std::wstring relative;
-        std::shared_ptr<Job> job;
-        std::shared_ptr<archive::Plan> archive;
-    };
-    const auto prepareJob=[](const std::wstring &name,const std::wstring &peer,uint64_t size,bool receiving){auto job=std::make_shared<Job>();job->view.name=name;job->view.peer=peer;job->view.total=size;job->view.receiving=receiving;job->view.started=Now();return job;};
-    std::vector<Item> files;
-    std::vector<OfferItem> manifest;
-    Config cfg; { std::lock_guard lock(mutex_); cfg = config_; }
-    cfg.zipFolders=cfg.zipFolders||forceZip;
-    uint64_t batchBytes = 0,sourceCount=0;std::set<std::wstring> archiveNames;
-    try {
-        for(const auto &path:input)if(!fs::is_directory(path))archiveNames.insert(path.filename().wstring());
-        for (auto &source : input) {
-            if (fs::is_symlink(source)) {
-                Notice(L"不支持发送符号链接");
-                return;
-            }
-            if (fs::is_regular_file(source)) {
-                auto rel = SanitizeRelative(source.filename().wstring());
-                if (rel.empty())
-                    throw std::runtime_error("name");
-                auto job = prepareJob(rel, peer.name, fs::file_size(source), false);
-                job->batchItem = manifest.size(); manifest.push_back({rel, false, 1, job->view.total});
-                files.push_back({source, rel, job,{}});++sourceCount;
-            } else if (fs::is_directory(source) && !cfg.zipFolders) {
-                const auto root=SanitizeRelative(source.filename().wstring());
-                if(root.empty()) throw std::runtime_error("name");
-                const auto index=manifest.size(); GUID folderGuid{}; CoCreateGuid(&folderGuid); const auto folder=Hex(std::string(reinterpret_cast<char*>(&folderGuid),sizeof(folderGuid)));
-                std::vector<fs::path> entries{source};
-                for(const auto &entry:fs::recursive_directory_iterator(source)) entries.push_back(entry.path());
-                uint64_t bytes=0; const auto start=files.size();
-                for(const auto &entry:entries){
-                    if(GetFileAttributesW(Win32Path(entry).c_str())&FILE_ATTRIBUTE_REPARSE_POINT)throw std::runtime_error("link");
-                    const bool dir=fs::is_directory(entry); if(!dir&&!fs::is_regular_file(entry))throw std::runtime_error("type");
-                    const auto rel=entry==source?root:SanitizeRelative((fs::path(root)/entry.lexically_relative(source)).wstring());
-                    const auto size=dir?0:fs::file_size(entry); if(size>UINT64_MAX-bytes)throw std::runtime_error("overflow");bytes+=size;
-                    auto job=prepareJob(rel,peer.name,size,false);job->view.directory=dir;job->archiveSource=source;job->batchItem=index;
-                    job->folderId=folder;job->view.folderId=folder;job->view.folderName=root;
-                    files.push_back({entry,rel,job,{}});++sourceCount;
-                }
-                manifest.push_back({root,true,entries.size(),bytes});
-                for(size_t i=start;i<files.size();++i){files[i].job->view.folderCount=entries.size();files[i].job->view.folderTotal=bytes;}
-            } else if (fs::is_directory(source)) {
-                auto plan=std::make_shared<archive::Plan>(archive::Prepare(source));
-                unsigned suffix=2;while(!archiveNames.insert(plan->name).second)plan->name=source.filename().wstring()+L" ("+std::to_wstring(suffix++)+L").zip";
-                auto job=prepareJob(plan->name,peer.name,plan->size,false);job->archiveSource=source;job->archivePlan=plan;
-                job->batchItem=manifest.size();manifest.push_back({plan->name,false,1,plan->size});
-                files.push_back({source,plan->name,job,plan});sourceCount+=std::max<uint64_t>(1,plan->count);
-            } else
-                throw std::runtime_error("missing");
-            if (cfg.maxTransferFiles && sourceCount > cfg.maxTransferFiles) throw std::runtime_error("limit");
-        }
-        for (auto &item : manifest) {
-            if (item.total > UINT64_MAX - batchBytes) throw std::runtime_error("overflow");
-            batchBytes += item.total;
-        }
-        if (cfg.maxTransferBytes && batchBytes > cfg.maxTransferBytes) throw std::runtime_error("limit");
-    } catch (const std::exception &error) {
-        const auto reason = std::string(error.what()) == "limit" ? L"超过设置的单批文件数量或总大小上限" : L"文件列表读取失败，检查文件名、权限或总大小是否可表示";
-        for (auto &f : files) SetState(f.job, State::Failed, reason);
-        Notice(reason);
-        return;
-    }
-    if (files.empty())
-        return;
-    {std::lock_guard lock(mutex_);for(auto &file:files){file.job->view.id=nextJob_++;jobs_.push_back(file.job);}}
-    for (auto &file : files) {
-        if(!file.archive)RememberFile(file.job, file.path);
-        std::lock_guard lock(mutex_); file.job->targetId = peer.id; file.job->view.canRetry = true;
-    }
+void Engine::StartSendBatch(const Peer &peer, const Config &cfg, std::vector<SendItem> files, std::vector<OfferItem> manifest) {
+    if (files.empty() || manifest.empty()) return;
     auto pending = files;
     bool ok = Launch([this, peer, cfg, files = std::move(files), manifest = std::move(manifest)] {
         GUID value{}; CoCreateGuid(&value); const auto batch = Hex(std::string(reinterpret_cast<const char *>(&value), sizeof(value)));
         auto control=std::make_shared<Job>(); control->senderName=cfg.name;
         for (auto &file : files) {
+            {
+                std::lock_guard lock(mutex_);
+                file.job->waitingOnline = false;
+                file.job->view.peer = peer.name;
+                file.job->view.activity.clear();
+                file.job->batchId = batch;
+                GUID uploadId{}; CoCreateGuid(&uploadId);
+                file.job->webUpload = Hex(std::string(reinterpret_cast<char*>(&uploadId), sizeof(uploadId)));
+            }
             SetState(file.job, State::Waiting);
-            std::lock_guard lock(mutex_); file.job->batchId=batch; GUID uploadId{}; CoCreateGuid(&uploadId);
-            file.job->webUpload=Hex(std::string(reinterpret_cast<char*>(&uploadId),sizeof(uploadId)));
         }
         const bool declare=!peer.browser;
         std::set<size_t> declared;
         std::set<uint64_t> processed;
         const auto sendSelected=[&](const std::string &selection) {
-            struct Work { const Item *file; fs::path path; bool registered; };
+            struct Work { const SendItem *file; fs::path path; bool registered; };
             std::vector<Work> work;
             for (auto &f : files) {
                 const auto index=f.job->batchItem;
@@ -3328,13 +3476,183 @@ void Engine::SendFiles(const Peer &peer, const std::vector<fs::path> &input,bool
         std::string selection; std::wstring error;
         if (!SendOffer(peer,batch,manifest,selection,error,control,INVALID_SOCKET,sendSelected,cancelled))
             for(const auto &file:files) { bool active;{std::lock_guard lock(mutex_);active=file.job->view.state<State::Completed;}if(active)SetState(file.job,file.job->cancel?State::Cancelled:State::Failed,error); }
-
     });
     if (!ok) {
         for (auto &f : pending)
             SetState(f.job, State::Failed, L"服务繁忙");
         Notice(L"当前任务过多，请稍后发送");
     }
+}
+void Engine::TriggerOfflineBatches() {
+    if (!running_) return;
+    struct ReadyBatch {
+        Peer peer;
+        Config cfg;
+        std::vector<SendItem> files;
+        std::vector<OfferItem> manifest;
+    };
+    std::vector<ReadyBatch> ready;
+    {
+        std::lock_guard lock(mutex_);
+        const auto now = Now();
+        for (auto it = offlineBatches_.begin(); it != offlineBatches_.end();) {
+            bool anyActive = false, anyUnpaused = false;
+            for (const auto &f : it->files) {
+                if (!f.job->cancel && f.job->view.state < State::Completed) {
+                    anyActive = true;
+                    if (!f.job->paused) anyUnpaused = true;
+                }
+            }
+            if (!anyActive) { it = offlineBatches_.erase(it); continue; }
+            if (!anyUnpaused) { ++it; continue; }
+            auto online = std::find_if(peers_.begin(), peers_.end(), [&](const Peer &p) {
+                return p.id == it->targetId && p.reachable && PeerSeenRecently(p, now) && IsLocalLocked(p.ip);
+            });
+            if (online == peers_.end()) { ++it; continue; }
+            Peer target = *online;
+            target.online = true;
+            std::vector<SendItem> activeFiles;
+            std::vector<OfferItem> activeManifest;
+            std::map<size_t, size_t> indexMap;
+            for (auto &f : it->files) {
+                if (f.job->cancel || f.job->view.state >= State::Completed) continue;
+                const auto oldIdx = f.job->batchItem;
+                size_t newIdx = 0;
+                if (auto mapped = indexMap.find(oldIdx); mapped != indexMap.end()) {
+                    newIdx = mapped->second;
+                } else if (oldIdx < it->manifest.size()) {
+                    newIdx = activeManifest.size();
+                    indexMap[oldIdx] = newIdx;
+                    activeManifest.push_back(it->manifest[oldIdx]);
+                } else continue;
+                f.job->batchItem = newIdx;
+                f.job->waitingOnline = false;
+                f.job->view.peer = target.name;
+                f.job->view.activity.clear();
+                activeFiles.push_back(std::move(f));
+            }
+            Config cfg = it->cfg;
+            it = offlineBatches_.erase(it);
+            if (!activeFiles.empty() && !activeManifest.empty())
+                ready.push_back({std::move(target), std::move(cfg), std::move(activeFiles), std::move(activeManifest)});
+        }
+    }
+    for (auto &batch : ready)
+        StartSendBatch(batch.peer, batch.cfg, std::move(batch.files), std::move(batch.manifest));
+}
+void Engine::SendFiles(const Peer &peer, const std::vector<fs::path> &input,bool forceZip) {
+    if (!running_) {
+        Notice(L"传输服务未运行");
+        return;
+    }
+    Peer target = peer;
+    bool targetOnline = false;
+    {
+        std::lock_guard lock(mutex_);
+        ExpireLocked();
+        const auto now = Now();
+        auto online = std::find_if(peers_.begin(), peers_.end(), [&](const Peer &p) {
+            return p.id == peer.id && p.reachable && PeerSeenRecently(p, now);
+        });
+        if (online != peers_.end()) {
+            target = *online;
+            target.online = true;
+            targetOnline = true;
+        } else if (auto hist = historyPeers_.find(peer.id); hist != historyPeers_.end()) {
+            target = hist->second;
+            target.online = false;
+            targetOnline = false;
+        } else {
+            Notice(L"目标设备已离线，请重新选择在线设备");
+            return;
+        }
+    }
+    if (targetOnline && !IsLocal(target.ip)) {
+        Notice(L"目标设备必须位于当前局域网");
+        return;
+    }
+    const auto prepareJob=[](const std::wstring &name,const std::wstring &peerName,uint64_t size,bool receiving){auto job=std::make_shared<Job>();job->view.name=name;job->view.peer=peerName;job->view.total=size;job->view.receiving=receiving;job->view.started=Now();return job;};
+    std::vector<SendItem> files;
+    std::vector<OfferItem> manifest;
+    Config cfg; { std::lock_guard lock(mutex_); cfg = config_; }
+    cfg.zipFolders=cfg.zipFolders||forceZip;
+    uint64_t batchBytes = 0,sourceCount=0;std::set<std::wstring> archiveNames;
+    try {
+        for(const auto &path:input)if(!fs::is_directory(path))archiveNames.insert(path.filename().wstring());
+        for (auto &source : input) {
+            if (fs::is_symlink(source)) {
+                Notice(L"不支持发送符号链接");
+                return;
+            }
+            if (fs::is_regular_file(source)) {
+                auto rel = SanitizeRelative(source.filename().wstring());
+                if (rel.empty())
+                    throw std::runtime_error("name");
+                auto job = prepareJob(rel, target.name, fs::file_size(source), false);
+                job->batchItem = manifest.size(); manifest.push_back({rel, false, 1, job->view.total});
+                files.push_back({source, rel, job,{}});++sourceCount;
+            } else if (fs::is_directory(source) && !cfg.zipFolders) {
+                const auto root=SanitizeRelative(source.filename().wstring());
+                if(root.empty()) throw std::runtime_error("name");
+                const auto index=manifest.size(); GUID folderGuid{}; CoCreateGuid(&folderGuid); const auto folder=Hex(std::string(reinterpret_cast<char*>(&folderGuid),sizeof(folderGuid)));
+                std::vector<fs::path> entries{source};
+                for(const auto &entry:fs::recursive_directory_iterator(source)) entries.push_back(entry.path());
+                uint64_t bytes=0; const auto start=files.size();
+                for(const auto &entry:entries){
+                    if(GetFileAttributesW(Win32Path(entry).c_str())&FILE_ATTRIBUTE_REPARSE_POINT)throw std::runtime_error("link");
+                    const bool dir=fs::is_directory(entry); if(!dir&&!fs::is_regular_file(entry))throw std::runtime_error("type");
+                    const auto rel=entry==source?root:SanitizeRelative((fs::path(root)/entry.lexically_relative(source)).wstring());
+                    const auto size=dir?0:fs::file_size(entry); if(size>UINT64_MAX-bytes)throw std::runtime_error("overflow");bytes+=size;
+                    auto job=prepareJob(rel,target.name,size,false);job->view.directory=dir;job->archiveSource=source;job->batchItem=index;
+                    job->folderId=folder;job->view.folderId=folder;job->view.folderName=root;
+                    files.push_back({entry,rel,job,{}});++sourceCount;
+                }
+                manifest.push_back({root,true,entries.size(),bytes});
+                for(size_t i=start;i<files.size();++i){files[i].job->view.folderCount=entries.size();files[i].job->view.folderTotal=bytes;}
+            } else if (fs::is_directory(source)) {
+                auto plan=std::make_shared<archive::Plan>(archive::Prepare(source));
+                unsigned suffix=2;while(!archiveNames.insert(plan->name).second)plan->name=source.filename().wstring()+L" ("+std::to_wstring(suffix++)+L").zip";
+                auto job=prepareJob(plan->name,target.name,plan->size,false);job->archiveSource=source;job->archivePlan=plan;
+                job->batchItem=manifest.size();manifest.push_back({plan->name,false,1,plan->size});
+                files.push_back({source,plan->name,job,plan});sourceCount+=std::max<uint64_t>(1,plan->count);
+            } else
+                throw std::runtime_error("missing");
+            if (cfg.maxTransferFiles && sourceCount > cfg.maxTransferFiles) throw std::runtime_error("limit");
+        }
+        for (auto &item : manifest) {
+            if (item.total > UINT64_MAX - batchBytes) throw std::runtime_error("overflow");
+            batchBytes += item.total;
+        }
+        if (cfg.maxTransferBytes && batchBytes > cfg.maxTransferBytes) throw std::runtime_error("limit");
+    } catch (const std::exception &error) {
+        const auto reason = std::string(error.what()) == "limit" ? L"超过设置的单批文件数量或总大小上限" : L"文件列表读取失败，检查文件名、权限或总大小是否可表示";
+        for (auto &f : files) SetState(f.job, State::Failed, reason);
+        Notice(reason);
+        return;
+    }
+    if (files.empty())
+        return;
+    {std::lock_guard lock(mutex_);for(auto &file:files){file.job->view.id=nextJob_++;jobs_.push_back(file.job);}}
+    for (auto &file : files) {
+        if(!file.archive)RememberFile(file.job, file.path);
+        std::lock_guard lock(mutex_); file.job->targetId = target.id; file.job->view.canRetry = true;
+    }
+    if (!targetOnline) {
+        {
+            std::lock_guard lock(mutex_);
+            for (auto &file : files) {
+                file.job->waitingOnline = true;
+                file.job->view.state = State::Waiting;
+                file.job->view.activity = L"等待目标设备上线";
+                TraceJobLocked(file.job);
+            }
+            offlineBatches_.push_back({target.id, target, cfg, std::move(files), std::move(manifest), 0});
+        }
+        Notice(L"目标设备离线，已进入等待队列，上线后将自动发送");
+        TriggerOfflineBatches();
+        return;
+    }
+    StartSendBatch(target, cfg, std::move(files), std::move(manifest));
 }
 void Engine::QueueRetry(const Peer &peer,const fs::path &path,const std::shared_ptr<Job> &job){
     if(peer.browser&&peer.owner.empty()){
@@ -3420,8 +3738,14 @@ bool Engine::RetryTransfer(uint64_t id, std::wstring &error) {
         }
         const auto &job = **found;
         const auto peer = std::find_if(peers_.begin(), peers_.end(), [&](const auto &item) { return item.id == job.targetId; });
-        if (peer == peers_.end()) { error = L"原目标设备已离线，请在设备重新上线后重试"; return false; }
-        target = *peer; source = job.archiveSource.empty()?job.view.savedPath:job.archiveSource;
+        if (peer != peers_.end()) {
+            target = *peer;
+        } else if (auto hist = historyPeers_.find(job.targetId); hist != historyPeers_.end()) {
+            target = hist->second;
+        } else {
+            error = L"原目标设备已离线，请在设备重新上线后重试";
+            return false;
+        } source = job.archiveSource.empty()?job.view.savedPath:job.archiveSource;
         for (const auto &other : jobs_) if (other->view.state < State::Completed && other->targetId == job.targetId && (other->archiveSource.empty()?other->view.savedPath:other->archiveSource) == source) {
             error = L"此文件已有进行中的发送任务"; return false;
         }
@@ -3458,6 +3782,7 @@ void Engine::Pause(uint64_t id,bool paused){
         }
     });
     retryCv_.notify_all();
+    if (!paused) TriggerOfflineBatches();
 }
 void Engine::Cancel(uint64_t id) {
     std::set<std::shared_ptr<Job>> cancelled;
@@ -3480,7 +3805,7 @@ void Engine::Cancel(uint64_t id) {
             const auto &job=*it;
             if(!job->view.folderId.empty())job->view.folderStopped=true;
             if (job->view.state>=State::Completed&&!job->paused&&!job->retryDeadline) { it=cancelled.erase(it);continue; }
-            job->cancel=true;job->paused=false;job->remotePaused=false;job->view.paused=false;job->announced=false;job->view.awaitingApproval=false;job->view.state=State::Cancelled;job->view.speed=0;
+            job->cancel=true;job->paused=false;job->remotePaused=false;job->view.paused=false;job->waitingOnline=false;job->announced=false;job->view.awaitingApproval=false;job->view.state=State::Cancelled;job->view.speed=0;
             job->view.error=job->view.receiving ? L"接收端已取消本次传输" : L"发送已取消";
             job->finishedAt=Now();job->cv.notify_all();
             const auto owner=job->webClient.empty()?job->nativeOwner:job->webClient;
@@ -3490,6 +3815,11 @@ void Engine::Cancel(uint64_t id) {
             }
             ++it;
         }
+        std::erase_if(offlineBatches_, [](const OfflineBatch &batch) {
+            return std::all_of(batch.files.begin(), batch.files.end(), [](const SendItem &item) {
+                return item.job->cancel || item.job->view.state >= State::Completed;
+            });
+        });
     }
     {
         std::lock_guard lock(socketsMutex_);
@@ -3669,6 +3999,7 @@ bool Engine::AddPeer(const std::string &endpoint, std::wstring &error) {
         error = L"目标地址不是兼容的传输软件";
         return false;
     }
+    std::vector<Peer> historyToSave;
     {
         std::lock_guard lock(mutex_);
         if (id == config_.id) {
@@ -3689,7 +4020,10 @@ bool Engine::AddPeer(const std::string &endpoint, std::wstring &error) {
             peers_.push_back(peer);
         } else
             *it = peer;
+        RefreshHistoryPeerLocked(peer, historyToSave);
     }
+    if (!historyToSave.empty()) SaveHistoryPeers(historyToSave);
+    TriggerOfflineBatches();
     return true;
 }
 #include "presence.inc"

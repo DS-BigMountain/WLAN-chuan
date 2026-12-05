@@ -81,8 +81,9 @@ struct App {
     HWND webAddress = nullptr, webCopyButton = nullptr, webOpenButton = nullptr;
     HWND allButton = nullptr, sentButton = nullptr, receivedButton = nullptr;
     int taskFilter = 0;
-    int sidebarWidth = 276, mainLeft = 300, dropTop = 154, dropHeight = 224;
-    int requestTop = 394, requestHeight = 84, taskRowHeight = 80, peerRowHeight = 72;
+    int sidebarWidth = 276, mainLeft = 300, dropTop = 80, dropHeight = 196;
+    int requestTop = 292, requestHeight = 84, taskRowHeight = 80, peerRowHeight = 68;
+    int footerY = 610, tasksHeight = 160, webDividerX = 0;
     bool pendingPartial = false;
     float scale = 1;
     int width = 980, height = 700, jobTop = 345;
@@ -137,9 +138,9 @@ struct App {
             DeleteObject(smallFont);
         if (titleFont)
             DeleteObject(titleFont);
-        font = MakeFont(16);
-        smallFont = MakeFont(14);
-        titleFont = MakeFont(24, FW_BOLD);
+        font = MakeFont(15);
+        smallFont = MakeFont(13);
+        titleFont = MakeFont(22, FW_BOLD);
         EnumChildWindows(
             window,
             [](HWND h, LPARAM p) {
@@ -182,6 +183,46 @@ struct App {
     static void EnableIfChanged(HWND h, bool enabled) {
         if ((IsWindowEnabled(h) != FALSE) != enabled)
             EnableWindow(h, enabled);
+    }
+    static LRESULT CALLBACK DeviceProc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        auto *app = reinterpret_cast<App *>(data);
+        if (msg == WM_ERASEBKGND) {
+            RECT client{};
+            GetClientRect(h, &client);
+            const int count = static_cast<int>(SendMessageW(h, LB_GETCOUNT, 0, 0));
+            const int topIndex = std::max(0, static_cast<int>(SendMessageW(h, LB_GETTOPINDEX, 0, 0)));
+            const int itemHeight = std::max(1, static_cast<int>(SendMessageW(h, LB_GETITEMHEIGHT, 0, 0)));
+            const int visibleItems = std::max(0, count - topIndex);
+            const int paintedBottom = visibleItems * itemHeight;
+            if (paintedBottom < client.bottom) {
+                RECT blank{client.left, paintedBottom, client.right, client.bottom};
+                FillRect(reinterpret_cast<HDC>(w), &blank, app->gray);
+            }
+            return 1;
+        }
+        if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
+            SetFocus(h);
+            if (!app->shownPeers.empty()) {
+                const LRESULT hit = SendMessageW(h, LB_ITEMFROMPOINT, 0, l);
+                const int idx = LOWORD(hit);
+                if (!HIWORD(hit) && idx >= 0 && idx < static_cast<int>(app->shownPeers.size())) {
+                    RECT itemRect{};
+                    POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+                    if (SendMessageW(h, LB_GETITEMRECT, idx, reinterpret_cast<LPARAM>(&itemRect)) != LB_ERR &&
+                        PtInRect(&itemRect, pt)) {
+                        const auto nextId = app->shownPeers[idx].id;
+                        if (app->peerId != nextId || SendMessageW(h, LB_GETCURSEL, 0, 0) != idx) {
+                            app->SelectPeer(idx);
+                        }
+                    }
+                }
+            }
+            return 0;
+        }
+        if (msg == WM_NCDESTROY) {
+            RemoveWindowSubclass(h, DeviceProc, 4);
+        }
+        return DefSubclassProc(h, msg, w, l);
     }
     static LRESULT CALLBACK TaskProc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
         auto *app = reinterpret_cast<App *>(data);
@@ -249,8 +290,8 @@ struct App {
         SetWindowSubclass(h, ButtonProc, 1, reinterpret_cast<DWORD_PTR>(this));
         return h;
     }
-    HWND Label(const wchar_t *text) {
-        return CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_CLIPSIBLINGS | WS_VISIBLE | SS_LEFT, 0, 0, 0, 0, window,
+    HWND Label(const wchar_t *text, DWORD extraStyle = 0) {
+        return CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_CLIPSIBLINGS | WS_VISIBLE | SS_LEFT | extraStyle, 0, 0, 0, 0, window,
                                nullptr, GetModuleHandleW(nullptr), nullptr);
     }
     void Initialize() {
@@ -260,23 +301,23 @@ struct App {
                             reinterpret_cast<IUnknown **>(&write));
         if (write) {
             write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 16, L"zh-CN",
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 15, L"zh-CN",
                                     &normal);
             write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14, L"zh-CN",
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13, L"zh-CN",
                                     &captionFormat);
             write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_BOLD,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 32, L"zh-CN",
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 28, L"zh-CN",
                                     &heading);
             write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 20, L"zh-CN",
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 18, L"zh-CN",
                                     &section);
             write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 16, L"zh-CN", &strongFormat);
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 15, L"zh-CN", &strongFormat);
             write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_BOLD,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 40, L"zh-CN", &brandFormat);
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 24, L"zh-CN", &brandFormat);
             write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_BOLD,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 24, L"zh-CN", &heroFormat);
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 22, L"zh-CN", &heroFormat);
             for (auto *format : {normal, captionFormat, heading, section, strongFormat, brandFormat, heroFormat}) {
                 IDWriteInlineObject *ellipsis = nullptr;
                 if (format && SUCCEEDED(write->CreateEllipsisTrimmingSign(format, &ellipsis))) {
@@ -286,7 +327,7 @@ struct App {
                 }
             }
         }
-        devices = CreateWindowExW(0, L"LISTBOX", L"附近设备",
+        devices = CreateWindowExW(0, L"LISTBOX", L"设备列表",
                                   WS_CHILD | WS_CLIPSIBLINGS | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY |
                                       LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT,
                                   0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(Devices)),
@@ -313,7 +354,7 @@ struct App {
         connectButton = Button(L"手动连接", ConnectPeer);
         webButton = Button(L"Web 服务", WebService);
         qrButton = Button(L"二维码", ShowQr);
-        webAddress = Label(L"");
+        webAddress = Label(L"", SS_CENTERIMAGE | SS_PATHELLIPSIS);
         webCopyButton = Button(L"复制", CopyUrl);
         webOpenButton = Button(L"打开", OpenUrl);
         clearButton = Button(L"清除已结束", Clear);
@@ -321,6 +362,7 @@ struct App {
         deleteButton = Button(L"删除", Delete);
         pingButton = Button(L"Ping", PingPeer);
         noteButton = Button(L"IP 备注", NotePeer);
+        SetWindowSubclass(devices, DeviceProc, 4, reinterpret_cast<DWORD_PTR>(this));
         SetWindowSubclass(tasks, TaskProc, 2, reinterpret_cast<DWORD_PTR>(this));
         accept = Button(L"接收", Accept);
         reject = Button(L"拒绝", Reject);
@@ -328,9 +370,9 @@ struct App {
         selectAllRequests = Button(L"全选", SelectAllRequests);
         SetWindowSubclass(requestList, RequestProc, 3, reinterpret_cast<DWORD_PTR>(this));
         folderButton = Button(L"接收目录", OpenFolder);
-        request = Label(L"");
-        status = Label(L"");
-        SendMessageW(devices, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"未发现在线设备"));
+        request = Label(L"", SS_CENTERIMAGE);
+        status = Label(L"", SS_CENTERIMAGE);
+        SendMessageW(devices, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"未发现可用设备"));
         SendMessageW(tasks, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"暂无传输任务"));
         Fonts();
         DragAcceptFiles(window, FALSE);
@@ -348,70 +390,148 @@ struct App {
         GetClientRect(window, &r);
         width = static_cast<int>((r.right - r.left) / scale);
         height = static_cast<int>((r.bottom - r.top) / scale);
-        sidebarWidth = width >= 1160 ? 276 : 240;
+        sidebarWidth = width >= 1160 ? 276 : 244;
         mainLeft = sidebarWidth + 24;
         const int left = mainLeft, right = width - 24, center = (left + right) / 2;
         const bool compact = height < 720;
-        peerRowHeight = compact ? 64 : 72;
-        Move(devices, 12, 164, sidebarWidth - 24, std::max(peerRowHeight, (height - (compact ? 236 : 278) - 164) / peerRowHeight * peerRowHeight));
+        const int sidePad = 16, sideContentW = sidebarWidth - sidePad * 2;
+        const int statusBarH = 32;
+        const int hostTop = height - statusBarH - 62;
+        const int connectRowTop = hostTop - 48;
+        const int toolsTop = connectRowTop - (compact ? 56 : 82);
+        peerRowHeight = compact ? 62 : 68;
+        Move(devices, sidePad, 116, sideContentW, std::max(peerRowHeight, toolsTop - 116 - 10));
         SendMessageW(devices, LB_SETITEMHEIGHT, 0, Px(shownPeers.empty() ? 60.f : static_cast<float>(peerRowHeight)));
-        Move(refreshButton, sidebarWidth - 78, 121, 36, 36);
-        Move(pingButton, 20, height - 208, (sidebarWidth - 48) / 2, 42);
-        Move(noteButton, sidebarWidth / 2 + 4, height - 208, (sidebarWidth - 48) / 2, 42);
-        Move(connectButton, 20, height - 154, sidebarWidth - 40, 36);
-        Move(settingsButton, right - 92, 22, 92, 38);
-        Move(autoButton, right - 258, 22, 152, 38);
-        dropHeight = compact ? 132 : height < 780 ? 184 : 224;
-        if (pending) dropHeight = std::min(dropHeight, compact ? 88 : 160);
+        Move(refreshButton, sidebarWidth - sidePad - 30, 79, 30, 30);
+        const int toolBtnW = (sideContentW - 8) / 2;
+        const int toolBtnY = connectRowTop - 46;
+        Move(pingButton, sidePad, toolBtnY, toolBtnW, 36);
+        Move(noteButton, sidePad + toolBtnW + 8, toolBtnY, sideContentW - toolBtnW - 8, 36);
+        Move(connectButton, sidePad, connectRowTop + 6, sideContentW, 36);
+
+        // Top header bar (y = 18..64, height = 46), aligned with sidebar brand block.
+        const int settingsW = 84, autoW = 128;
+        Move(settingsButton, right - settingsW, 23, settingsW, 36);
+        Move(autoButton, right - settingsW - 12 - autoW, 23, autoW, 36);
+
+        dropTop = 80;
+        dropHeight = compact ? 136 : height < 780 ? 176 : 204;
+        if (pending) dropHeight = std::min(dropHeight, compact ? 92 : 148);
         const int requestRowHeight = compact ? 44 : 52;
-        const int maxRequestRows = std::max(1,(height-94-(width>=1160?80:100)-(dropTop+dropHeight+16)-(compact?48:52)-(compact?50:64))/requestRowHeight);
-        const int requestRows = static_cast<int>(std::clamp<size_t>(approvals.rows.size(), 1, std::min(5,maxRequestRows)));
+        footerY = height - statusBarH - 14 - 44;
+        const int maxRequestRows = std::max(1, (footerY - 14 - (width >= 1160 ? 80 : 100) - (dropTop + dropHeight + 16) - (compact ? 48 : 52) - 56) / requestRowHeight);
+        const int requestRows = static_cast<int>(std::clamp<size_t>(approvals.rows.size(), 1, std::min(5, maxRequestRows)));
         requestHeight = (compact ? 48 : 52) + requestRowHeight * requestRows;
         requestTop = dropTop + dropHeight + 16;
         Move(drop, left, dropTop, right - left, dropHeight);
-        Move(filesButton, center - 144, dropTop + dropHeight - (pending ? 54 : 65), 136, pending ? 40 : 44);
-        Move(sendFolderButton, center + 8, dropTop + dropHeight - (pending ? 54 : 65), 136, pending ? 40 : 44);
-        jobTop = pending ? requestTop + requestHeight + (compact ? 50 : 64) : dropTop + dropHeight + 64;
-        Move(request, left + 16, requestTop + 12, std::max(100, right - left - 350), 26);
-        Move(reject, right - 212, requestTop + (compact ? 4 : 6), 84, compact ? 32 : 36);
-        Move(selectAllRequests,right-300,requestTop+(compact?4:6),80,compact?32:36);
-        Move(accept, right - 112, requestTop + (compact ? 4 : 6), 100, compact ? 32 : 36);
-        Move(requestList, left + 12, requestTop + (compact ? 40 : 44), right - left - 24, requestRows * requestRowHeight);
+
+        // Center the upload icon, title, subtitle, and button row symmetrically inside the drop zone.
+        const int btnH = pending ? 34 : 38;
+        const int btnW = 128;
+        int btnY = dropTop + dropHeight - btnH - 16;
+        if (dropHeight >= 170) {
+            const int contentH = 38 + 10 + 30 + 4 + 22 + 16 + btnH;
+            btnY = dropTop + (dropHeight - contentH) / 2 + 38 + 10 + 30 + 4 + 22 + 16;
+        } else if (dropHeight >= 120) {
+            const int contentH = 28 + 4 + 22 + 12 + btnH;
+            btnY = dropTop + (dropHeight - contentH) / 2 + 28 + 4 + 22 + 12;
+        } else {
+            const int contentH = 26 + 8 + btnH;
+            btnY = dropTop + (dropHeight - contentH) / 2 + 26 + 8;
+        }
+        Move(filesButton, center - btnW - 6, btnY, btnW, btnH);
+        Move(sendFolderButton, center + 6, btnY, btnW, btnH);
+
+        jobTop = (pending ? requestTop + requestHeight : dropTop + dropHeight) + 16 + 32 + 12;
+        const int reqHeaderH = compact ? 32 : 34;
+        const int reqHeaderY = requestTop + (compact ? 6 : 8);
+        Move(request, left + 14, reqHeaderY, std::max(100, right - left - 332), reqHeaderH);
+        Move(selectAllRequests, right - 294, reqHeaderY, 76, reqHeaderH);
+        Move(reject, right - 208, reqHeaderY, 84, reqHeaderH);
+        Move(accept, right - 114, reqHeaderY, 100, reqHeaderH);
+        Move(requestList, left + 12, requestTop + (compact ? 42 : 46), right - left - 24, requestRows * requestRowHeight);
         SendMessageW(requestList, LB_SETITEMHEIGHT, 0, Px(static_cast<float>(requestRowHeight)));
         ShowWindow(request, pending ? SW_SHOW : SW_HIDE);
         ShowWindow(requestList, pending ? SW_SHOW : SW_HIDE);
         ShowWindow(accept, pending ? SW_SHOW : SW_HIDE);
         ShowWindow(reject, pending ? SW_SHOW : SW_HIDE);
-        ShowWindow(partial,SW_HIDE);
-        ShowWindow(selectAllRequests,pending?SW_SHOW:SW_HIDE);
+        ShowWindow(partial, SW_HIDE);
+        ShowWindow(selectAllRequests, pending ? SW_SHOW : SW_HIDE);
         ShowWindow(deleteButton, SW_HIDE);
-        const int filterWidth = width >= 1160 ? 96 : 60;
-        Move(allButton, left + 112, jobTop - 43, filterWidth, 34);
-        Move(sentButton, left + 120 + filterWidth, jobTop - 43, filterWidth, 34);
-        Move(receivedButton, left + 128 + filterWidth * 2, jobTop - 43, filterWidth, 34);
-        Move(clearButton, right - 134, jobTop - 43, 134, 34);
+
+        const int barY = jobTop - 44, barH = 32;
+        const int filterWidth = width >= 1160 ? 86 : 58;
+        Move(allButton, left + 92, barY, filterWidth, barH);
+        Move(sentButton, left + 92 + filterWidth + 8, barY, filterWidth, barH);
+        Move(receivedButton, left + 92 + (filterWidth + 8) * 2, barY, filterWidth, barH);
+        Move(clearButton, right - 96, barY, 96, barH);
         ShowWindow(cancel, SW_HIDE);
+
         taskRowHeight = width >= 1160 ? 80 : 100;
-        Move(tasks, left, jobTop, right - left, std::max(taskRowHeight, (height - jobTop - 94) / taskRowHeight * taskRowHeight));
+        tasksHeight = std::max(100, footerY - 14 - jobTop);
+        Move(tasks, left, jobTop, right - left, tasksHeight);
         TaskHeights();
+
+        // Bottom footer bar (y = footerY, h = 44, inner controls y = footerY + 6, h = 32)
         const bool showWebAddress = width >= 1160;
-        Move(folderButton, left + 8, height - 85, right - left - (showWebAddress ? 544 : 220), 40);
-        Move(webButton, right - (showWebAddress ? 524 : 200), height - 85, 124, 40);
-        Move(qrButton, right - (showWebAddress ? 184 : 70), height - 83, showWebAddress ? 58 : 70, 36);
-        Move(webAddress, right - 392, height - 78, 200, 26);
-        Move(webCopyButton, right - 120, height - 83, 54, 36);
-        Move(webOpenButton, right - 60, height - 83, 54, 36);
+        const int footerCtrlY = footerY + 6, footerCtrlH = 32;
+        const int webBtnW = 104, qrW = 64, copyW = 52, openW = 52, addrW = 190;
+        int cursorRight = right - 6;
+        if (showWebAddress) {
+            Move(webOpenButton, cursorRight - openW, footerCtrlY, openW, footerCtrlH); cursorRight -= openW + 6;
+            Move(webCopyButton, cursorRight - copyW, footerCtrlY, copyW, footerCtrlH); cursorRight -= copyW + 6;
+            Move(qrButton, cursorRight - qrW, footerCtrlY, qrW, footerCtrlH); cursorRight -= qrW + 8;
+            Move(webAddress, cursorRight - addrW, footerCtrlY, addrW, footerCtrlH); cursorRight -= addrW + 8;
+        } else {
+            Move(qrButton, cursorRight - qrW, footerCtrlY, qrW, footerCtrlH); cursorRight -= qrW + 6;
+        }
+        Move(webButton, cursorRight - webBtnW, footerCtrlY, webBtnW, footerCtrlH);
+        const int webBtnX = cursorRight - webBtnW;
+        webDividerX = webBtnX - 8;
+        Move(folderButton, left + 6, footerCtrlY, std::max(100, webDividerX - 8 - (left + 6)), footerCtrlH);
         ShowWindow(webAddress, showWebAddress ? SW_SHOW : SW_HIDE);
         ShowWindow(webCopyButton, showWebAddress ? SW_SHOW : SW_HIDE);
         ShowWindow(webOpenButton, showWebAddress ? SW_SHOW : SW_HIDE);
         SendMessageW(webAddress, WM_SETFONT, reinterpret_cast<WPARAM>(smallFont), FALSE);
         SendMessageW(request, WM_SETFONT, reinterpret_cast<WPARAM>(smallFont), FALSE);
-        Move(status, 20, height - 29, width - 40, 22);
+        Move(status, sidePad, height - statusBarH, width - sidePad * 2, statusBarH);
         SendMessageW(status, WM_SETFONT, reinterpret_cast<WPARAM>(smallFont), FALSE);
         if(layoutBatch)EndDeferWindowPos(layoutBatch);layoutBatch=nullptr;
         for(HWND button:{filesButton,sendFolderButton})SetWindowPos(button,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOREDRAW);
         if (target) target->Resize(D2D1::SizeU(static_cast<UINT32>(r.right), static_cast<UINT32>(r.bottom)));
         RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+    }
+    void SyncPeerSelectionUI(int selected) {
+        bool canSend = selected >= 0 && selected < static_cast<int>(shownPeers.size());
+        bool canPing = canSend && shownPeers[selected].online;
+        EnableIfChanged(drop, canSend);
+        EnableIfChanged(filesButton, canSend);
+        EnableIfChanged(sendFolderButton, canSend);
+        EnableIfChanged(pingButton, canPing);
+        EnableIfChanged(noteButton, canSend);
+        if (dropEnabled != canSend) {
+            dropEnabled = canSend;
+            DragAcceptFiles(window, canSend);
+        }
+        std::wstring destination = L"请先在左侧选择目标设备";
+        if (canSend) {
+            const auto &p = shownPeers[selected];
+            destination = p.online ? (L"发送至 " + p.name) : (L"发送至 " + p.name + L"（离线，上线后自动发送）");
+        }
+        if (destination != displayedPeer) {
+            displayedPeer = destination;
+            InvalidateRect(drop, nullptr, FALSE);
+            InvalidateRect(window, nullptr, FALSE);
+        }
+    }
+    void SelectPeer(int index) {
+        if (index < 0 || index >= static_cast<int>(shownPeers.size())) return;
+        peerId = shownPeers[index].id;
+        if (SendMessageW(devices, LB_GETCURSEL, 0, 0) != index)
+            SendMessageW(devices, LB_SETCURSEL, index, 0);
+        SyncPeerSelectionUI(index);
+        InvalidateRect(devices, nullptr, FALSE);
+        InvalidateRect(window, nullptr, FALSE);
     }
     void Update(const Snapshot *sample=nullptr) {
         const bool unread = updater.Get().settingsUnread;
@@ -442,44 +562,64 @@ struct App {
             SetTimer(window, 2, 16, nullptr);
         }
         std::sort(snapshot.peers.begin(), snapshot.peers.end(),
-                  [](auto &a, auto &b) { return a.name < b.name; });
-        bool changed = shownPeers.size() != snapshot.peers.size();
-        if (!changed)
+                  [](const Peer &a, const Peer &b) {
+                      if (a.online != b.online) return a.online > b.online;
+                      if (a.name != b.name) return a.name < b.name;
+                      return a.id < b.id;
+                  });
+        const bool structureChanged = shownPeers.size() != snapshot.peers.size() ||
+                                      shownPeers.empty() != snapshot.peers.empty();
+        std::vector<size_t> dirtyPeerRows;
+        bool changed = structureChanged;
+        if (!structureChanged) {
             for (size_t i = 0; i < shownPeers.size(); ++i)
                 if (shownPeers[i].id != snapshot.peers[i].id ||
                     shownPeers[i].name != snapshot.peers[i].name ||
-                    shownPeers[i].ip != snapshot.peers[i].ip || shownPeers[i].port != snapshot.peers[i].port || shownPeers[i].platform != snapshot.peers[i].platform)
+                    shownPeers[i].ip != snapshot.peers[i].ip || shownPeers[i].port != snapshot.peers[i].port ||
+                    shownPeers[i].platform != snapshot.peers[i].platform ||
+                    shownPeers[i].online != snapshot.peers[i].online ||
+                    shownPeers[i].history != snapshot.peers[i].history) {
                     changed = true;
-        if (changed) {
-            shownPeers = snapshot.peers;
-            SendMessageW(devices, WM_SETREDRAW, FALSE, 0);
-            SendMessageW(devices, LB_RESETCONTENT, 0, 0);
-            for (auto &p : shownPeers) {
-                std::wstring label = p.name + L" · " + PeerLabel(p) + L" · " + Wide(p.ip) + L":" + std::to_wstring(p.port);
-                SendMessageW(devices, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
-            }
-            if (shownPeers.empty())
-                SendMessageW(devices, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"未发现在线设备"));
-            SendMessageW(devices, WM_SETREDRAW, TRUE, 0);
+                    dirtyPeerRows.push_back(i);
+                }
         }
         int selected = -1;
-        for (size_t i = 0; i < shownPeers.size(); ++i)
-            if (shownPeers[i].id == peerId)
+        for (size_t i = 0; i < snapshot.peers.size(); ++i)
+            if (snapshot.peers[i].id == peerId)
                 selected = static_cast<int>(i);
         if (selected < 0)
             peerId.clear();
-        bool canSend = selected >= 0;
-        EnableIfChanged(drop, canSend);
-        EnableIfChanged(filesButton, canSend);
-        EnableIfChanged(sendFolderButton, canSend);
-        EnableIfChanged(pingButton, canSend);
-        EnableIfChanged(noteButton, canSend);
-        if (dropEnabled != canSend) {
-            dropEnabled = canSend;
-            DragAcceptFiles(window, canSend);
-        }
-        if (SendMessageW(devices, LB_GETCURSEL, 0, 0) != selected)
+        if (changed) {
+            shownPeers = snapshot.peers;
+            if (structureChanged) {
+                const int top = std::max(0, static_cast<int>(SendMessageW(devices, LB_GETTOPINDEX, 0, 0)));
+                SendMessageW(devices, WM_SETREDRAW, FALSE, 0);
+                SendMessageW(devices, LB_RESETCONTENT, 0, 0);
+                SendMessageW(devices, LB_SETITEMHEIGHT, 0, Px(shownPeers.empty() ? 60.f : static_cast<float>(peerRowHeight)));
+                for (auto &p : shownPeers) {
+                    std::wstring label = p.name + (p.online ? L" [在线] · " : L" [离线] · ") + PeerLabel(p) + L" · " + Wide(p.ip) + L":" + std::to_wstring(p.port);
+                    SendMessageW(devices, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+                }
+                if (shownPeers.empty())
+                    SendMessageW(devices, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"未发现可用设备"));
+                SendMessageW(devices, LB_SETCURSEL, selected, 0);
+                if (!shownPeers.empty())
+                    SendMessageW(devices, LB_SETTOPINDEX, std::min(top, static_cast<int>(shownPeers.size()) - 1), 0);
+                SendMessageW(devices, WM_SETREDRAW, TRUE, 0);
+                InvalidateRect(devices, nullptr, FALSE);
+            } else {
+                if (SendMessageW(devices, LB_GETCURSEL, 0, 0) != selected)
+                    SendMessageW(devices, LB_SETCURSEL, selected, 0);
+                for (size_t idx : dirtyPeerRows) {
+                    RECT row{};
+                    if (SendMessageW(devices, LB_GETITEMRECT, idx, reinterpret_cast<LPARAM>(&row)) != LB_ERR)
+                        InvalidateRect(devices, &row, FALSE);
+                }
+            }
+        } else if (SendMessageW(devices, LB_GETCURSEL, 0, 0) != selected) {
             SendMessageW(devices, LB_SETCURSEL, selected, 0);
+        }
+        SyncPeerSelectionUI(selected);
         auto oldJobs = shownJobs;
         auto visibleTransfers = snapshot.transfers;
         if (taskFilter) std::erase_if(visibleTransfers, [&](const auto &job) { return job.receiving != (taskFilter == 2); });
@@ -552,19 +692,6 @@ struct App {
         else if (!snapshot.notice.empty())
             state += L"   " + snapshot.notice;
         SetTextIfChanged(status, state);
-        std::wstring destination = L"请先选择在线设备";
-        for (auto &p : shownPeers)
-            if (p.id == peerId)
-                destination = L"发送至 " + p.name;
-        if (destination != displayedPeer) {
-            displayedPeer = destination;
-            InvalidateRect(drop, nullptr, FALSE);
-            InvalidateRect(window, nullptr, FALSE);
-        }
-        if (changed) {
-            SendMessageW(devices, LB_SETITEMHEIGHT, 0, Px(shownPeers.empty() ? 60.f : static_cast<float>(peerRowHeight)));
-            InvalidateRect(devices, nullptr, FALSE);
-        }
         if (content) {
             InvalidateRect(tasks, nullptr, FALSE);
         } else {
@@ -607,35 +734,82 @@ struct App {
     }
     void DrawBackground(ui::Canvas &c) {
         const float left = static_cast<float>(mainLeft), right = static_cast<float>(width - 24);
-        c.BoxColor(0, 0, static_cast<float>(sidebarWidth), static_cast<float>(height - 38), 0, SideSurface);
-        c.Line(static_cast<float>(sidebarWidth), 0, static_cast<float>(sidebarWidth), static_cast<float>(height - 38), .89f, 1);
-        c.Line(0, static_cast<float>(height - 38), static_cast<float>(width), static_cast<float>(height - 38), .90f, 1);
-        c.Box(28, 30, 44, 44, 11, .19f); c.Icon(0, 36, 38, 1, 1.16f);
-        c.TextColor(L"传", 86, 23, 110, 57, brandFormat, TextInk);
-        c.TextColor(L"局域网文件传输", 28, 79, 222, 28, normal, TextMuted);
-        c.TextColor(L"附近设备", 24, 122, 150, 33, section, TextInk);
-        c.TextColor(std::to_wstring(shownPeers.size()), static_cast<float>(sidebarWidth - 36), 125, 24, 26, captionFormat, TextMuted);
-        const float toolsLine = static_cast<float>(height - (height < 720 ? 224 : 262));
-        c.Line(20, toolsLine, static_cast<float>(sidebarWidth - 20), toolsLine, .86f, 1);
-        if (height >= 720) c.TextColor(L"设备工具", 24, static_cast<float>(height - 250), 150, 28, normal, TextMuted);
-        c.Line(20, static_cast<float>(height - 160), static_cast<float>(sidebarWidth - 20), static_cast<float>(height - 160), .86f, 1);
-        c.Line(20, static_cast<float>(height - 111), static_cast<float>(sidebarWidth - 20), static_cast<float>(height - 111), .86f, 1);
-        c.Icon(1, 26, static_cast<float>(height - 93), .3f, 1.3f);
-        c.TextColor(snapshot.config.name, 70, static_cast<float>(height - 96), static_cast<float>(sidebarWidth - 86), 28, strongFormat, TextInk);
+        const float sideW = static_cast<float>(sidebarWidth);
+        const float sidePad = 16.f;
+        const float statusBarH = 32.f;
+        const float hostTop = static_cast<float>(height) - statusBarH - 62.f;
+        const float connectRowTop = hostTop - 48.f;
+        const bool compact = height < 720;
+        const float toolsTop = connectRowTop - (compact ? 56.f : 82.f);
+
+        // Sidebar and dividers
+        c.BoxColor(0, 0, sideW, static_cast<float>(height) - statusBarH, 0, SideSurface);
+        c.BoxColor(0, static_cast<float>(height) - statusBarH, static_cast<float>(width), statusBarH, 0, D2D1::ColorF(0xF9FAFC));
+        c.Line(sideW, 0, sideW, static_cast<float>(height) - statusBarH, .89f, 1);
+        c.Line(0, static_cast<float>(height) - statusBarH, static_cast<float>(width), static_cast<float>(height) - statusBarH, .90f, 1);
+
+        // Brand block (y = 18..64, aligned with main header bar)
+        c.Box(sidePad, 19, 44, 44, 10, .19f);
+        c.Icon(0, sidePad + 10.f, 29.f, 1.f, 1.f);
+        c.TextColor(L"传", sidePad + 54.f, 18.f, sideW - sidePad * 2 - 54.f, 25.f, brandFormat, TextInk);
+        c.TextColor(L"局域网文件传输", sidePad + 54.f, 43.f, sideW - sidePad * 2 - 54.f, 19.f, captionFormat, TextMuted);
+
+        // Device list header (y = 78..110)
+        c.TextColor(L"设备列表", sidePad, 78.f, sideW - sidePad * 2 - 86.f, 32.f, section, TextInk);
+        const auto onlineCount = std::count_if(shownPeers.begin(), shownPeers.end(), [](const Peer &p) { return p.online; });
+        const std::wstring countText = static_cast<size_t>(onlineCount) == shownPeers.size()
+            ? std::to_wstring(shownPeers.size())
+            : std::to_wstring(onlineCount) + L"/" + std::to_wstring(shownPeers.size());
+        c.TextColor(countText, sideW - sidePad - 82.f, 78.f, 46.f, 32.f, captionFormat, TextMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+        // Sidebar tools & host info (all icons at x = 28, all text at x = 60)
+        c.Line(sidePad, toolsTop, sideW - sidePad, toolsTop, .86f, 1);
+        if (!compact) c.TextColor(L"设备工具", sidePad, toolsTop + 10.f, sideW - sidePad * 2, 20.f, captionFormat, TextMuted);
+        c.Line(sidePad, connectRowTop, sideW - sidePad, connectRowTop, .86f, 1);
+        c.Line(sidePad, hostTop, sideW - sidePad, hostTop, .86f, 1);
+        c.Icon(1, sidePad + 12.f, hostTop + (62.f - 22.f) * 0.5f, .30f, 22.f / 24.f);
+        c.TextColor(snapshot.config.name, sidePad + 44.f, hostTop + 11.f, sideW - sidePad * 2 - 44.f, 21.f, strongFormat, TextInk);
         c.TextColor(snapshot.addresses.empty() ? L"未检测到局域网地址" : Wide(snapshot.addresses.front()),
-                    70, static_cast<float>(height - 70), static_cast<float>(sidebarWidth - 86), 22, captionFormat, TextMuted);
-        c.TextColor(L"文件传输", left, 18, 250, 46, heading, TextInk);
-        c.BoxColor(left, 76, right - left, 62, 7, SideSurface);
-        c.Icon(1, left + 18, 91, .30f, 1.3f);
-        std::wstring name = L"请先选择在线设备", address;
-        for (const auto &peer : shownPeers) if (peer.id == peerId) { name = peer.name; address = Wide(peer.ip); }
-        c.TextColor(L"目标设备： " + name, left + 64, 80, right - left - 84, 31, strongFormat, TextInk);
-        c.TextColor(address, left + 156, 109, right - left - 180, 22, captionFormat, TextMuted);
-        if (pending) {
-            c.BoxColor(left, static_cast<float>(requestTop), right - left, static_cast<float>(requestHeight), 7, PendingSurface, D2D1::ColorF(0xF4CE77));
+                    sidePad + 44.f, hostTop + 34.f, sideW - sidePad * 2 - 44.f, 18.f, captionFormat, TextMuted);
+
+        // Main top header bar: Target device card (y = 18..64, aligned with Auto Receive & Settings on the right)
+        const float targetW = std::max(120.f, (right - 84.f - 12.f - 128.f - 14.f) - left);
+        c.BoxColor(left, 18.f, targetW, 46.f, 8.f, SideSurface, SoftBorder);
+        const Peer *selectedPeer = nullptr;
+        for (const auto &peer : shownPeers) if (peer.id == peerId) { selectedPeer = &peer; break; }
+        c.Icon(selectedPeer && selectedPeer->browser ? 12 : 1, left + 14.f, 18.f + (46.f - 20.f) * 0.5f,
+               selectedPeer ? (selectedPeer->online ? .28f : .52f) : .48f, 20.f / 24.f);
+        if (selectedPeer) {
+            const bool isOnline = selectedPeer->online;
+            const std::wstring pillText = isOnline ? L"在线" : L"离线 · 待上线发送";
+            const float pillTextW = ui::Canvas::MeasureTextWidth(write, pillText, captionFormat, 200.f);
+            const float pillW = std::max(52.f, pillTextW + 28.f);
+            const float pillX = left + targetW - 12.f - pillW;
+            const float textW = std::max(40.f, pillX - (left + 44.f) - 10.f);
+            const std::wstring targetSummary = L"目标设备：" + selectedPeer->name + L"  ·  " + Wide(selectedPeer->ip);
+            c.TextColor(targetSummary, left + 44.f, 18.f, textW, 46.f, strongFormat, TextInk);
+            c.BoxColor(pillX, 18.f + (46.f - 22.f) * 0.5f, pillW, 22.f, 11.f,
+                       isOnline ? D2D1::ColorF(0xE6F7EC) : D2D1::ColorF(0xE8EDF3));
+            c.CircleColor(pillX + 11.f, 41.f, 3.2f, isOnline ? Success : D2D1::ColorF(0x8A94A6));
+            c.TextColor(pillText, pillX + 18.f, 18.f, pillW - 24.f, 46.f, captionFormat,
+                        isOnline ? Success : D2D1::ColorF(0x5B6472), DWRITE_TEXT_ALIGNMENT_CENTER);
+        } else {
+            c.TextColor(L"目标设备：请先在左侧选择设备", left + 44.f, 18.f, targetW - 56.f, 46.f, strongFormat, TextMuted);
         }
-        c.TextColor(L"本次传输", left, static_cast<float>(jobTop - 44), 110, 34, section, TextInk);
-        c.BoxColor(left, static_cast<float>(height - 89), right - left, 47, 7, D2D1::ColorF(0xF9FAFC), SoftBorder);
+
+        if (pending) {
+            c.BoxColor(left, static_cast<float>(requestTop), right - left, static_cast<float>(requestHeight), 8, PendingSurface, D2D1::ColorF(0xF4CE77));
+        }
+
+        // Transfer section header (aligned with filter buttons at y = jobTop - 44, h = 32)
+        c.TextColor(L"本次传输", left, static_cast<float>(jobTop - 44), 88.f, 32.f, section, TextInk);
+
+        // Bottom footer container (y = footerY, h = 44)
+        c.BoxColor(left, static_cast<float>(footerY), right - left, 44.f, 8.f, D2D1::ColorF(0xF9FAFC), SoftBorder);
+        if (webDividerX > left) {
+            c.Line(static_cast<float>(webDividerX), static_cast<float>(footerY + 10),
+                   static_cast<float>(webDividerX), static_cast<float>(footerY + 34), .87f, 1);
+        }
     }
     void Paint() {
         ++paintCount;
@@ -742,31 +916,51 @@ struct App {
         if (d.CtlID == Devices) {
             c.BoxColor(0, 0, w, h, 0, SideSurface);
             if (shownPeers.empty()) {
-                c.BoxColor(1, 3, w - 2, h - 6, 6, D2D1::ColorF(0xF8FAFC), SoftBorder);
-                c.Icon(1, 15, (h - 18) / 2, .45f, .75f);
-                c.TextColor(L"未发现在线设备", 47, 7, w - 59, 23, captionFormat, TextMuted);
-                c.TextColor(L"可刷新或手动连接", 47, 30, w - 59, 23, captionFormat, TextMuted);
+                c.BoxColor(0, 2, w, h - 4, 8, D2D1::ColorF(0xF8FAFC), SoftBorder);
+                c.Icon(1, 12.f, (h - 20.f) * 0.5f, .48f, 20.f / 24.f);
+                const float textTop = (h - 38.f) * 0.5f;
+                c.TextColor(L"未发现可用设备", 44.f, textTop, w - 56.f, 19.f, strongFormat, TextMuted);
+                c.TextColor(L"可刷新或手动连接", 44.f, textTop + 19.f, w - 56.f, 19.f, captionFormat, TextMuted);
             } else if (d.itemID < shownPeers.size()) {
                 auto &p = shownPeers[d.itemID];
-                c.BoxColor(1, 3, w - 2, h - 6, 7, selected ? AccentLight : SideSurface,
-                           keyboardFocus ? Accent : D2D1::ColorF(0, 0.f));
-                if (selected) c.BoxColor(1, 12, 3, h - 24, 1.5f, Accent);
-                c.Icon(p.browser ? 12 : 1, 18, 21, .29f, 1.3f);
-                const float badgeWidth=p.platform=="windows"?96.f:p.platform=="android"?86.f:76.f,badgeX=w-27-badgeWidth;
-                c.TextColor(p.name, 64, 11, std::max(22.f,badgeX-70), 27, strongFormat, TextInk);
-                c.BoxColor(badgeX,14,badgeWidth,23,4,D2D1::ColorF(0xE6EEF9),D2D1::ColorF(0xCCDBEE));
-                c.TextColor(PeerLabel(p),badgeX+3,14,badgeWidth-6,23,captionFormat,D2D1::ColorF(0x345474),DWRITE_TEXT_ALIGNMENT_CENTER);
+                const bool online = p.online;
+                const D2D1_COLOR_F cardFill = selected ? AccentLight : (online ? D2D1::ColorF(0xF8FAFC) : D2D1::ColorF(0xEEF1F5));
+                const D2D1_COLOR_F cardBorder = keyboardFocus ? Accent : selected ? D2D1::ColorF(0xBBD1FA) : D2D1::ColorF(0xE2E7EF);
+                c.BoxColor(0, 3, w, h - 6, 8, cardFill, cardBorder);
+                if (selected) c.BoxColor(1, 13, 3, h - 26, 1.5f, Accent);
+                c.Icon(p.browser ? 12 : 1, 12.f, (h - 22.f) * 0.5f, online ? .28f : .56f, 22.f / 24.f);
+
+                // Row 1: Device name + Online/Offline pill
+                const float row1Y = h * 0.5f - 21.f;
+                const float row2Y = h * 0.5f + 2.f;
+                const float statusW = 50.f;
+                const float statusX = w - 10.f - statusW;
+                c.TextColor(p.name, 44.f, row1Y, std::max(24.f, statusX - 50.f), 20.f, strongFormat,
+                            online ? TextInk : D2D1::ColorF(0x525B6B));
+                c.BoxColor(statusX, row1Y + 1.f, statusW, 18.f, 9.f,
+                           online ? D2D1::ColorF(0xE5F6EB) : D2D1::ColorF(0xE3E7EE));
+                c.CircleColor(statusX + 10.f, row1Y + 10.f, 3.f, online ? Success : D2D1::ColorF(0x8E97A6));
+                c.TextColor(online ? L"在线" : L"离线", statusX + 16.f, row1Y + 1.f, statusW - 20.f, 18.f, captionFormat,
+                            online ? Success : D2D1::ColorF(0x646E7D), DWRITE_TEXT_ALIGNMENT_CENTER);
+
+                // Row 2: IP (+ note) + Platform label
+                const std::wstring platLabel = PeerLabel(p);
+                const float platW = std::min(74.f, ui::Canvas::MeasureTextWidth(write, platLabel, captionFormat, 80.f) + 4.f);
+                const float platX = w - 10.f - platW;
                 auto note = engine.GetNote(p.ip);
-                c.TextColor(Wide(p.ip) + (note.empty() ? L"" : L" · " + note), 64, 37, w - 89, 23, captionFormat, TextMuted);
-                c.BoxColor(w - 24, h / 2 - 5, 10, 10, 5, Success);
+                const std::wstring addrText = Wide(p.ip) + (note.empty() ? L"" : L" · " + note);
+                c.TextColor(addrText, 44.f, row2Y, std::max(24.f, platX - 50.f), 19.f, captionFormat, TextMuted);
+                c.TextColor(platLabel, platX, row2Y, platW, 19.f, captionFormat, D2D1::ColorF(0x7B8598), DWRITE_TEXT_ALIGNMENT_TRAILING);
             }
             return;
         }
         if (d.CtlID == Tasks) {
             if (shownJobs.empty()) {
-                c.BoxColor(1, 1, w - 2, h - 2, 7, D2D1::ColorF(0xFFFFFF), SoftBorder);
-                c.Icon(2, w / 2 - 12, 20, .55f);
-                c.TextColor(L"暂无传输任务", 12, 56, w - 24, 30, normal, TextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+                c.BoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 8, D2D1::ColorF(0xFFFFFF), SoftBorder);
+                const float contentH = 24.f + 10.f + 22.f;
+                const float startY = std::max(12.f, (h - contentH) * 0.5f);
+                c.Icon(2, (w - 24.f) * 0.5f, startY, .55f, 1.f);
+                c.TextColor(L"暂无传输任务", 16.f, startY + 34.f, w - 32.f, 22.f, normal, TextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
             } else if (d.itemID < shownJobs.size()) {
                 auto &j = shownJobs[d.itemID];
                 const bool wide = width >= 1160;
@@ -853,7 +1047,7 @@ struct App {
                     const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER,L'\\',1};
                     captionFormat->SetTrimming(&trimming,ellipsis);
                     c.TextColor(detail,titleX,wide?72.f:84.f,w-titleX-24,22,captionFormat,Accent);
-                    const DWRITE_TRIMMING none{};captionFormat->SetTrimming(&none,nullptr);
+                    const DWRITE_TRIMMING restoreTrim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};captionFormat->SetTrimming(&restoreTrim,ellipsis);
                     if(ellipsis)ellipsis->Release();
                 }
                 c.BoxColor(actionX, (h - 38) / 2, 92, 38, 5, D2D1::ColorF(0xF9FAFC), SoftBorder);
@@ -866,62 +1060,98 @@ struct App {
             return;
         }
         if (d.CtlID == ToggleAuto) {
-            c.TextColor(L"自动接收", 0, 0, 86, h, normal, TextInk);
-            c.BoxColor(98, h / 2 - 11, 44, 22, 11, snapshot.config.autoReceive ? Accent : D2D1::ColorF(0xA6A9AF));
-            c.Circle(snapshot.config.autoReceive ? 131.f : 109.f, h / 2, 8.f, 1.f, true);
+            const float switchW = 42.f, switchH = 22.f;
+            const float switchX = w - switchW;
+            c.TextColor(L"自动接收", 0, 0, switchX - 10.f, h, normal, TextInk, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            c.BoxColor(switchX, (h - switchH) * 0.5f, switchW, switchH, switchH * 0.5f,
+                       snapshot.config.autoReceive ? Accent : D2D1::ColorF(0xB0B7C3));
+            c.Circle(snapshot.config.autoReceive ? switchX + switchW - 11.f : switchX + 11.f, h * 0.5f, 8.f, 1.f, true);
             return;
         }
         if (d.CtlID == AllTasks || d.CtlID == SentTasks || d.CtlID == ReceivedTasks) {
             const bool active = taskFilter == static_cast<int>(d.CtlID) - AllTasks;
-            c.BoxColor(1, 1, w - 2, h - 2, 5, active ? Accent : D2D1::ColorF(0xF1F4F8));
+            c.BoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 6, active ? Accent : D2D1::ColorF(0xF1F4F8));
             wchar_t label[64]{}; GetWindowTextW(d.hwndItem, label, 64);
             c.TextColor(label, 0, 0, w, h, captionFormat, active ? D2D1::ColorF(0xFFFFFF) : TextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
             return;
         }
         if (d.CtlID == Drop) {
-            const bool compact = h < 200, shortWindow = h < 180;
-            c.DashedBoxColor(1, 1, w - 2, h - 2, 7,
-                             disabled ? D2D1::ColorF(0xFAFBFD) : hover ? D2D1::ColorF(0xF6F9FF) : D2D1::ColorF(0xFDFEFF),
+            c.DashedBoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 8,
+                             disabled ? D2D1::ColorF(0xFAFBFD) : hover ? D2D1::ColorF(0xF5F9FF) : D2D1::ColorF(0xFDFEFF),
                              keyboardFocus ? Accent : D2D1::ColorF(0xC5D0E1));
-            if (!shortWindow) c.Icon(7, w / 2 - (compact ? 17.f : 22.f), compact ? 14.f : 23.f, disabled ? .65f : .34f, compact ? 1.4f : 1.8f);
-            c.TextColor(L"拖入文件或文件夹", 20, h < 120 ? 0.f : shortWindow ? 4.f : compact ? 51.f : 82.f, w - 40, h < 120 ? 28.f : 36.f,
-                        compact ? section : heroFormat, disabled ? TextMuted : TextInk, DWRITE_TEXT_ALIGNMENT_CENTER);
-            if (h >= 120) c.TextColor(displayedPeer, 20, shortWindow ? 40.f : compact ? 86.f : 120.f, w - 40, 27, normal, TextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            const float btnH = pending ? 34.f : 38.f;
+            if (h >= 170.f) {
+                const float iconSize = 38.f;
+                const float contentH = iconSize + 10.f + 30.f + 4.f + 22.f + 16.f + btnH;
+                const float startY = (h - contentH) * 0.5f;
+                c.Icon(7, (w - iconSize) * 0.5f, startY, disabled ? .65f : .34f, iconSize / 24.f);
+                c.TextColor(L"拖入文件或文件夹", 20.f, startY + iconSize + 10.f, w - 40.f, 30.f,
+                            heroFormat, disabled ? TextMuted : TextInk, DWRITE_TEXT_ALIGNMENT_CENTER);
+                c.TextColor(displayedPeer, 20.f, startY + iconSize + 44.f, w - 40.f, 22.f,
+                            captionFormat, TextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            } else if (h >= 120.f) {
+                const float contentH = 28.f + 4.f + 22.f + 12.f + btnH;
+                const float startY = (h - contentH) * 0.5f;
+                c.TextColor(L"拖入文件或文件夹", 20.f, startY, w - 40.f, 28.f,
+                            section, disabled ? TextMuted : TextInk, DWRITE_TEXT_ALIGNMENT_CENTER);
+                c.TextColor(displayedPeer, 20.f, startY + 32.f, w - 40.f, 22.f,
+                            captionFormat, TextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            } else {
+                const float contentH = 26.f + 8.f + btnH;
+                const float startY = (h - contentH) * 0.5f;
+                c.TextColor(L"拖入文件或文件夹", 20.f, startY, w - 40.f, 26.f,
+                            section, disabled ? TextMuted : TextInk, DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
             return;
         }
         if (d.CtlID == OpenFolder && GetParent(d.hwndItem) == window) {
             c.BoxColor(0, 0, w, h, 0, D2D1::ColorF(0xF9FAFC));
-            c.BoxColor(1, 1, w - 2, h - 2, 5, selected ? AccentLight : hover ? D2D1::ColorF(0xEAF0FA) : D2D1::ColorF(0xF9FAFC),
+            c.BoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 6, selected ? AccentLight : hover ? D2D1::ColorF(0xEAF0FA) : D2D1::ColorF(0xF9FAFC),
                        keyboardFocus ? Accent : D2D1::ColorF(0, 0.f));
-            c.Icon(3, 8, (h - 24) / 2, .35f);
-            c.TextColor(L"接收目录：" + snapshot.config.receiveDir.wstring(), 38, 0, w - 132, h, captionFormat, TextMuted);
-            c.TextColor(L"查看 / 修改", w - 88, 0, 82, h, captionFormat, Accent, DWRITE_TEXT_ALIGNMENT_CENTER);
+            const float iconSize = 16.f;
+            c.Icon(3, 8.f, (h - iconSize) * 0.5f, .35f, iconSize / 24.f);
+            const float actionW = 72.f;
+            c.TextColor(L"接收目录：" + snapshot.config.receiveDir.wstring(), 32.f, 0, std::max(20.f, w - 32.f - actionW - 10.f), h, captionFormat, TextMuted);
+            c.TextColor(L"查看 / 修改", w - actionW - 6.f, 0, actionW, h, captionFormat, Accent, DWRITE_TEXT_ALIGNMENT_TRAILING);
             return;
         }
         wchar_t text[100]{}; GetWindowTextW(d.hwndItem, text, 100);
         const bool modal = GetParent(d.hwndItem) != window;
         const bool side = d.CtlID == Refresh || d.CtlID == PingPeer || d.CtlID == NotePeer || d.CtlID == ConnectPeer;
+        const bool footerBtn = !modal && (d.CtlID == WebService || d.CtlID == ShowQr || d.CtlID == CopyUrl || d.CtlID == OpenUrl);
         if (side && !modal) c.BoxColor(0, 0, w, h, 0, SideSurface);
+        else if (footerBtn) c.BoxColor(0, 0, w, h, 0, D2D1::ColorF(0xF9FAFC));
         const bool solid = d.CtlID == Accept || d.CtlID == SelectFiles || (modal && d.CtlID == 9);
         const bool quiet = d.CtlID == Refresh || d.CtlID == ConnectPeer || d.CtlID == Clear;
         D2D1_COLOR_F fill = disabled && solid ? D2D1::ColorF(0xE5EBF6) : solid ? (selected ? D2D1::ColorF(0x144CC8) : hover ? D2D1::ColorF(0x1556E0) : Accent)
-                           : hover ? D2D1::ColorF(0xEAF0FA) : quiet ? side ? SideSurface : D2D1::ColorF(0xFFFFFF) : D2D1::ColorF(0xF9FAFC);
-        c.BoxColor(1, 1, w - 2, h - 2, 5, fill, keyboardFocus ? Accent : quiet ? D2D1::ColorF(0, 0.f) : d.CtlID == SelectFolder ? Accent : SoftBorder);
+                           : hover ? D2D1::ColorF(0xEAF0FA) : quiet ? (side ? SideSurface : D2D1::ColorF(0xFFFFFF)) : D2D1::ColorF(0xFFFFFF);
+        c.BoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 6, fill, keyboardFocus ? Accent : quiet ? D2D1::ColorF(0, 0.f) : d.CtlID == SelectFolder ? (disabled ? SoftBorder : Accent) : SoftBorder);
         const auto color = disabled ? D2D1::ColorF(0x9AA3B3) : solid ? D2D1::ColorF(0xFFFFFF) : d.CtlID == SelectFolder ? Accent : TextInk;
-        const float iconGray = disabled ? .64f : solid ? 1.f : .31f;
-        if (d.CtlID==SelectFiles || d.CtlID==SelectFolder) {
-            c.Icon(d.CtlID==SelectFiles?2:3,11,(h-22)/2,iconGray,.9f);
-            c.TextColor(text,35,0,w-40,h,normal,color,DWRITE_TEXT_ALIGNMENT_CENTER);return;
+        const float iconGray = disabled ? .64f : solid ? 1.f : d.CtlID == SelectFolder ? .28f : .31f;
+        if (d.CtlID == SelectFiles || d.CtlID == SelectFolder) {
+            c.IconText(write, d.CtlID == SelectFiles ? 2 : 3, text, 0, 0, w, h, normal, color, iconGray, 16.f, 6.f, true);
+            return;
         }
         const int glyph = d.CtlID == WebService ? 8 : d.CtlID == PingPeer ? 9 : d.CtlID == NotePeer ? 10 : d.CtlID == Settings ? 4
                         : d.CtlID == Refresh ? 6 : d.CtlID == ConnectPeer ? 5 : d.CtlID == Clear ? 11 : -1;
         if (glyph >= 0) {
-            const bool navigation = d.CtlID == ConnectPeer;
-            const float x = d.CtlID == Refresh ? (w - 24) / 2 : navigation ? 8.f : 11.f;
-            c.Icon(glyph, x, (h - 24) / 2, iconGray);
-            const float labelX = navigation ? 46.f : d.CtlID == NotePeer ? 38.f : 42.f;
-            if (d.CtlID != Refresh) c.TextColor(text, labelX, 0, w - labelX - 4, h, normal, color);
-        } else c.TextColor(text, 0, 0, w, h, normal, color, DWRITE_TEXT_ALIGNMENT_CENTER);
+            if (d.CtlID == Refresh) {
+                const float iconSize = 17.f;
+                c.Icon(glyph, (w - iconSize) * 0.5f, (h - iconSize) * 0.5f, iconGray, iconSize / 24.f);
+            } else if (d.CtlID == ConnectPeer) {
+                // Align vertically with device card icon (x = 12) and text (x = 44)
+                const float iconSize = 18.f;
+                c.Icon(glyph, 12.f, (h - iconSize) * 0.5f, iconGray, iconSize / 24.f);
+                c.TextColor(text, 44.f, 0, std::max(0.f, w - 50.f), h, normal, color);
+            } else {
+                const float iconSize = d.CtlID == Clear ? 15.f : 16.f;
+                auto *btnFont = (d.CtlID == Clear || d.CtlID == WebService) ? captionFormat : normal;
+                c.IconText(write, glyph, text, 0, 0, w, h, btnFont, color, iconGray, iconSize, 6.f, true);
+            }
+        } else {
+            auto *btnFont = footerBtn ? captionFormat : normal;
+            c.TextColor(text, 0, 0, w, h, btnFont, color, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
         const auto updateState = updater.Get();
         if ((d.hwndItem == settingsButton && updateState.settingsUnread) ||
             (modal && d.CtlID == 17 && updateState.updateUnread))
@@ -931,7 +1161,7 @@ struct App {
     void SendPaths(const std::vector<fs::path> &files) {
         auto it = std::find_if(shownPeers.begin(), shownPeers.end(), [&](auto &p) { return p.id == peerId; });
         if (it == shownPeers.end()) {
-            localNotice = L"未选择在线目标设备";
+            localNotice = L"请先选择目标设备";
             Update();
             return;
         }
@@ -939,8 +1169,9 @@ struct App {
         if(it->browser&&!it->directoryReceive&&!snapshot.config.zipFolders&&std::any_of(files.begin(),files.end(),[](const auto &path){return fs::is_directory(path);})){
             const TASKDIALOG_BUTTON choices[]={{IDYES,L"打包传输"},{IDCANCEL,L"取消"}};TASKDIALOGCONFIG dialog{};dialog.cbSize=sizeof(dialog);dialog.hwndParent=window;dialog.pszWindowTitle=L"接收端无法接收文件夹";dialog.pszMainInstruction=L"目标 Web 页面不支持直接保存目录";dialog.pszContent=L"建议将文件夹打包为 ZIP 后发送。此操作仅对本次传输生效。";dialog.cButtons=2;dialog.pButtons=choices;dialog.nDefaultButton=IDYES;int selected=IDCANCEL;TaskDialogIndirect(&dialog,&selected,nullptr,nullptr);if(selected!=IDYES)return;pack=true;
         }
-        engine.SendFiles(*it, files,pack);
-        localNotice = L"";
+        const bool wasOffline = !it->online;
+        engine.SendFiles(*it, files, pack);
+        localNotice = wasOffline ? L"目标设备离线，已加入等待队列，上线后自动发送" : L"";
         Update();
     }
     void ChooseFiles(UINT selection = 0) {
@@ -1048,7 +1279,7 @@ struct App {
     void NoteDialog();
     void PartialDialog();
     int TaskHeight(size_t index) const {
-        return Px(index<shownJobs.size() ? shownJobs[index].childRow ? shownJobs[index].directoryRow ? 48.f : 66.f : static_cast<float>(taskRowHeight+(shownJobs[index].folderRow?24:0)) : height<720?100.f:124.f);
+        return Px(index<shownJobs.size() ? shownJobs[index].childRow ? shownJobs[index].directoryRow ? 48.f : 66.f : static_cast<float>(taskRowHeight+(shownJobs[index].folderRow?24:0)) : static_cast<float>(std::max(100, tasksHeight)));
     }
     void TaskHeights(){for(size_t i=0;i<std::max<size_t>(1,shownJobs.size());++i)SendMessageW(tasks,LB_SETITEMHEIGHT,i,TaskHeight(i));}
     bool ToggleTask(WPARAM key = VK_SPACE) {
@@ -1117,8 +1348,7 @@ struct App {
         if (id == Devices && code == LBN_SELCHANGE) {
             int sel = static_cast<int>(SendMessageW(devices, LB_GETCURSEL, 0, 0));
             if (sel >= 0 && sel < static_cast<int>(shownPeers.size()))
-                peerId = shownPeers[sel].id;
-            Update();
+                SelectPeer(sel);
         }
         if (id == Tasks && code == LBN_SELCHANGE) {
             int sel = static_cast<int>(SendMessageW(tasks, LB_GETCURSEL, 0, 0));
@@ -1215,7 +1445,7 @@ struct App {
 
 struct Modal {
     App &app;
-    HWND window = nullptr, name = nullptr, path = nullptr, autoReceive = nullptr, share = nullptr, zipFolders = nullptr,
+    HWND window = nullptr, name = nullptr, path = nullptr, share = nullptr, zipFolders = nullptr,
          port = nullptr, help = nullptr, maxFiles = nullptr, maxBytes = nullptr, itemList = nullptr;
     bool qr = false;std::unique_ptr<qrcodegen::QrCode> qrCode;
     bool settings = false, done = false, web = false, note = false, approval = false, directory = false;
@@ -1292,11 +1522,11 @@ struct Modal {
                 c.Box(r.left, r.top, r.right - r.left, r.bottom - r.top, 7, 1, .84f);
             c.Line(24,
                    web || directory ? 184.f
-                   : settings ? 444.f : approval ? 420.f
+                   : settings ? 408.f : approval ? 420.f
                               : 152.f,
                    w - 24,
                    web || directory ? 184.f
-                   : settings ? 444.f : approval ? 420.f
+                   : settings ? 408.f : approval ? 420.f
                               : 152.f,
                    .9f, 1);
         });
@@ -1400,35 +1630,32 @@ struct Modal {
             EnableWindow(copy, cfg.shareSoftware);
             EnableWindow(open, cfg.shareSoftware);
         } else if (settings) {
-            Control(L"STATIC", L"设备名称", 0, 24, 20, 130, 22, 0);
-            name = Control(L"EDIT", cfg.name.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 24, 45, 420, 30, 1);
+            Control(L"STATIC", L"设备名称", 0, 24, 20, 130, 20, 0);
+            name = Control(L"EDIT", cfg.name.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 24, 44, 422, 34, 1);
             SendMessageW(name, EM_SETLIMITTEXT, 64, 0);
-            Control(L"STATIC", L"接收目录", 0, 24, 90, 130, 22, 0);
-            path = Control(L"EDIT", cfg.receiveDir.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 24, 116, 329, 31, 2);
-            Control(L"BUTTON", L"选择", WS_TABSTOP | BS_PUSHBUTTON, 363, 116, 81, 31, 3);
-            autoReceive = Control(L"BUTTON", L"自动接收在线设备发送的文件", WS_TABSTOP | BS_AUTOCHECKBOX, 24,
-                                  163, 420, 28, 4);
-            SendMessageW(autoReceive, BM_SETCHECK, cfg.autoReceive ? BST_CHECKED : BST_UNCHECKED, 0);
-            share = Control(L"BUTTON", L"启用Web服务", WS_TABSTOP | BS_AUTOCHECKBOX, 24, 199, 420, 28, 5);
+            Control(L"STATIC", L"接收目录", 0, 24, 92, 130, 20, 0);
+            path = Control(L"EDIT", cfg.receiveDir.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 24, 116, 330, 34, 2);
+            Control(L"BUTTON", L"选择", WS_TABSTOP | BS_PUSHBUTTON, 364, 116, 82, 34, 3);
+            share = Control(L"BUTTON", L"启用 Web 服务", WS_TABSTOP | BS_AUTOCHECKBOX, 24, 164, 422, 26, 5);
             SendMessageW(share, BM_SETCHECK, cfg.shareSoftware ? BST_CHECKED : BST_UNCHECKED, 0);
-            Control(L"STATIC", L"TCP 服务端口（重启后生效）", 0, 24, 243, 330, 24, 0);
+            Control(L"STATIC", L"TCP 服务端口（重启后生效）", 0, 24, 204, 330, 20, 0);
             port = Control(L"EDIT", std::to_wstring(cfg.port).c_str(),
-                           WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, 24, 272, 150, 30, 6);
+                           WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, 24, 228, 160, 34, 6);
             SendMessageW(port, EM_SETLIMITTEXT, 5, 0);
-            Control(L"STATIC", L"单批文件数量（0 = 无限）", 0, 24, 319, 206, 22, 0);
-            maxFiles = Control(L"EDIT", std::to_wstring(cfg.maxTransferFiles).c_str(), WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, 24, 347, 198, 31, 12);
-            Control(L"STATIC", L"单批大小 / MiB（0 = 无限）", 0, 238, 319, 206, 22, 0);
-            maxBytes = Control(L"EDIT", std::to_wstring(cfg.maxTransferBytes / 1048576).c_str(), WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, 238, 347, 206, 31, 13);
+            Control(L"STATIC", L"单批文件数量（0 = 无限）", 0, 24, 276, 205, 20, 0);
+            maxFiles = Control(L"EDIT", std::to_wstring(cfg.maxTransferFiles).c_str(), WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, 24, 300, 205, 34, 12);
+            Control(L"STATIC", L"单批大小 / MiB（0 = 无限）", 0, 241, 276, 205, 20, 0);
+            maxBytes = Control(L"EDIT", std::to_wstring(cfg.maxTransferBytes / 1048576).c_str(), WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, 241, 300, 205, 34, 13);
             SendMessageW(maxFiles, EM_SETLIMITTEXT, 20, 0); SendMessageW(maxBytes, EM_SETLIMITTEXT, 14, 0);
-            zipFolders = Control(L"BUTTON", L"发送文件夹时打包为 ZIP（默认关闭）", WS_TABSTOP | BS_AUTOCHECKBOX, 24, 392, 420, 28, 14);
+            zipFolders = Control(L"BUTTON", L"发送文件夹时打包为 ZIP", WS_TABSTOP | BS_AUTOCHECKBOX, 24, 348, 422, 26, 14);
             SendMessageW(zipFolders, BM_SETCHECK, cfg.zipFolders ? BST_CHECKED : BST_UNCHECKED, 0);
-            help = Control(L"STATIC", L"关闭时逐文件复制，跳过内容相同的文件。", SS_LEFT, 24, 424, 420, 22, 0);
-            Control(L"BUTTON", L"导出新增日志", WS_TABSTOP | BS_PUSHBUTTON, 24, 457, 140, 33, 15);
-            Control(L"BUTTON", L"清除日志", WS_TABSTOP | BS_PUSHBUTTON, 174, 457, 84, 33, 16);
-            Control(L"BUTTON", L"取消", WS_TABSTOP | BS_PUSHBUTTON, 268, 457, 81, 33, 8);
-            Control(L"BUTTON", L"保存", WS_TABSTOP | BS_DEFPUSHBUTTON, 360, 457, 84, 33, 9);
-            Control(L"STATIC", (L"当前版本 V" + std::wstring(Version)).c_str(), 0, 24, 510, 260, 24, 0);
-            Control(L"BUTTON", L"检查更新", WS_TABSTOP, 336, 505, 108, 33, 17);
+            help = Control(L"STATIC", L"关闭时逐文件复制，跳过内容相同的文件。", SS_LEFT, 24, 376, 422, 22, 0);
+            Control(L"BUTTON", L"导出新增日志", WS_TABSTOP | BS_PUSHBUTTON, 24, 422, 132, 34, 15);
+            Control(L"BUTTON", L"清除日志", WS_TABSTOP | BS_PUSHBUTTON, 166, 422, 92, 34, 16);
+            Control(L"BUTTON", L"取消", WS_TABSTOP | BS_PUSHBUTTON, 268, 422, 84, 34, 8);
+            Control(L"BUTTON", L"保存", WS_TABSTOP | BS_DEFPUSHBUTTON, 362, 422, 84, 34, 9);
+            Control(L"STATIC", (L"当前版本 V" + std::wstring(Version)).c_str(), SS_CENTERIMAGE, 24, 472, 260, 34, 0);
+            Control(L"BUTTON", L"检查更新", WS_TABSTOP, 338, 472, 108, 34, 17);
             app.updater.SettingsRead();
             InvalidateRect(app.settingsButton, nullptr, FALSE);
             SetTimer(window, 2, 200, nullptr); UpdateStatus();
@@ -1510,11 +1737,10 @@ struct Modal {
             app.localNotice = L"接收目录已保存";
             done = true;
         } else if (settings) {
-            Config cfg = app.snapshot.config;
+            Config cfg = app.engine.GetSnapshot().config;
             cfg.name = Value(name);
             cfg.receiveDir = Value(path);
             cfg.zipFolders = SendMessageW(zipFolders, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            cfg.autoReceive = SendMessageW(autoReceive, BM_GETCHECK, 0, 0) == BST_CHECKED;
             cfg.shareSoftware = SendMessageW(share, BM_GETCHECK, 0, 0) == BST_CHECKED;
             if (!ValidPort(Value(port), cfg.port)) {
                 SetWindowTextW(help, L"端口必须为 1024 至 65535。 ");
@@ -1621,7 +1847,7 @@ struct Modal {
         cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         cls.hbrBackground = app.white;
         RegisterClassW(&cls);
-        int h = updating ? 410 : qr ? 468 : web || directory ? 254 : settings ? 562 : approval ? 496 : 232;
+        int h = updating ? 410 : qr ? 468 : web || directory ? 254 : settings ? 524 : approval ? 496 : 232;
         RECT r{0, 0, app.Px(updating ? 560.f : qr ? 400.f : approval ? 608.f : web || directory ? 590.f : 470.f), app.Px(static_cast<float>(h))};
         AdjustWindowRectExForDpi(&r, WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, FALSE, WS_EX_DLGMODALFRAME,
                                  GetDpiForWindow(app.window));
@@ -1757,17 +1983,15 @@ LRESULT CALLBACK WindowProc(HWND h, UINT message, WPARAM w, LPARAM l) {
     case WM_CTLCOLORSTATIC: {
         if (reinterpret_cast<HWND>(l) == app->flash) { SetBkColor(reinterpret_cast<HDC>(w), RGB(210,210,210)); return reinterpret_cast<LRESULT>(app->pingBrush); }
         if (reinterpret_cast<HWND>(l) == app->request) { SetTextColor(reinterpret_cast<HDC>(w), Muted); SetBkColor(reinterpret_cast<HDC>(w), RGB(255,248,233)); return reinterpret_cast<LRESULT>(app->pendingBrush); }
-        if (reinterpret_cast<HWND>(l) == app->webAddress) { SetTextColor(reinterpret_cast<HDC>(w), Muted); SetBkColor(reinterpret_cast<HDC>(w), RGB(249,250,252)); return reinterpret_cast<LRESULT>(app->footerBrush); }
+        if (reinterpret_cast<HWND>(l) == app->webAddress || reinterpret_cast<HWND>(l) == app->status) { SetTextColor(reinterpret_cast<HDC>(w), Muted); SetBkColor(reinterpret_cast<HDC>(w), RGB(249,250,252)); return reinterpret_cast<LRESULT>(app->footerBrush); }
         SetTextColor(reinterpret_cast<HDC>(w), Muted);
-        SetBkColor(reinterpret_cast<HDC>(w),
-                   reinterpret_cast<HWND>(l) == app->status ? RGB(249, 249, 249) : RGB(255, 255, 255));
-        return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(l) == app->status ? app->surface
-                                                                                  : app->white);
+        SetBkColor(reinterpret_cast<HDC>(w), RGB(255, 255, 255));
+        return reinterpret_cast<LRESULT>(app->white);
     }
     case WM_CTLCOLORLISTBOX: {
         if (reinterpret_cast<HWND>(l) == app->requestList) return reinterpret_cast<LRESULT>(app->pendingBrush);
         return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(l) == app->devices ? app->gray
-                                                                                   : app->surface);
+                                                                                   : app->white);
     }
     case WM_DROPFILES:
         app->OnDrop(reinterpret_cast<HDROP>(w));
@@ -1880,10 +2104,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
                 code = 4;
             else {
                 auto state = engine.GetSnapshot();
-                if (state.peers.empty())
+                auto onlinePeer = std::find_if(state.peers.begin(), state.peers.end(), [](const Peer &p) { return p.online; });
+                if (onlinePeer == state.peers.end())
                     code = 4;
                 else {
-                    engine.SendFiles(state.peers[0], sends);
+                    engine.SendFiles(*onlinePeer, sends);
                     if (!engine.WaitForIdle(std::chrono::seconds(180)))
                         code = 5;
                     auto final = engine.GetSnapshot();

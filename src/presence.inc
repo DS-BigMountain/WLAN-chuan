@@ -237,25 +237,33 @@ std::string Engine::Mesh(const std::string &) {
 void Engine::SyncMesh(const Peer &peer) {
     std::string body;
     if (!RequestPeer(peer, "/api/mesh", "", body)) return;
-    std::lock_guard lock(mutex_);
-    std::set<std::wstring> browserIds;
-    std::istringstream lines(body); std::string line;
-    while (std::getline(lines, line)) {
-        std::istringstream fields(line); std::string type, id, name, ip;
-        fields >> type >> id;
-        if (type == "B" && fields >> name >> ip && IsLocalLocked(ip)) {
-            Peer browser{Wide(Unhex(id)), Wide(Unhex(name)), ip, peer.port, Now(), false, true};
-            std::string platform;fields>>platform;browser.platform=platform=="mobile-web"||platform=="desktop-web"?platform:"web";std::string capability;fields>>capability;browser.directoryReceive=capability=="D";
-            if (!browser.id.starts_with(L"web:") || browser.name.size() > 64) continue;
-            if (browser.name.empty()) browser.name = browser.platform == "mobile-web" ? L"移动设备" : browser.platform == "desktop-web" ? L"电脑设备" : L"Web 设备";
-            browser.gateway = peer.ip; browser.owner = peer.id;
-            browserIds.insert(browser.id);
-            auto found = std::find_if(peers_.begin(), peers_.end(), [&](auto &p) { return p.id == browser.id; });
-            if (found == peers_.end()) peers_.push_back(browser);
-            else if (found->owner == peer.id) *found = browser;
+    std::vector<Peer> historyToSave;
+    bool synced = false;
+    {
+        std::lock_guard lock(mutex_);
+        std::set<std::wstring> browserIds;
+        std::istringstream lines(body); std::string line;
+        while (std::getline(lines, line)) {
+            std::istringstream fields(line); std::string type, id, name, ip;
+            fields >> type >> id;
+            if (type == "B" && fields >> name >> ip && IsLocalLocked(ip)) {
+                Peer browser{Wide(Unhex(id)), Wide(Unhex(name)), ip, peer.port, Now(), false, true};
+                std::string platform;fields>>platform;browser.platform=platform=="mobile-web"||platform=="desktop-web"?platform:"web";std::string capability;fields>>capability;browser.directoryReceive=capability=="D";
+                if (!browser.id.starts_with(L"web:") || browser.name.size() > 64) continue;
+                if (browser.name.empty()) browser.name = browser.platform == "mobile-web" ? L"移动设备" : browser.platform == "desktop-web" ? L"电脑设备" : L"Web 设备";
+                browser.gateway = peer.ip; browser.owner = peer.id;
+                browserIds.insert(browser.id);
+                auto found = std::find_if(peers_.begin(), peers_.end(), [&](auto &p) { return p.id == browser.id; });
+                if (found == peers_.end()) peers_.push_back(browser);
+                else if (found->owner == peer.id) *found = browser;
+                RefreshHistoryPeerLocked(browser, historyToSave);
+                synced = true;
+            }
         }
+        std::erase_if(peers_, [&](auto &p) { return p.owner == peer.id && !browserIds.contains(p.id); });
     }
-    std::erase_if(peers_, [&](auto &p) { return p.owner == peer.id && !browserIds.contains(p.id); });
+    if (!historyToSave.empty()) SaveHistoryPeers(historyToSave);
+    if (synced) TriggerOfflineBatches();
 }
 bool Engine::PingNow(const Peer &peer, std::wstring &error) {
     if (peer.browser && peer.owner.empty()) {

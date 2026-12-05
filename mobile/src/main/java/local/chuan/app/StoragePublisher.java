@@ -60,7 +60,8 @@ final class StoragePublisher {
                 for(int i=1;i<parts.length-1;i++){Uri next=child(tree,parent,parts[i]);if(next==null)next=DocumentsContract.createDocument(context.getContentResolver(),parent,DocumentsContract.Document.MIME_TYPE_DIR,parts[i]);if(next==null)throw new IOException("无法创建子目录");parent=next;}}
             String name=job.folderId.isEmpty()?unique(tree,parent,parts[parts.length-1],false):parts[parts.length-1];
             if(!job.folderId.isEmpty()&&child(tree,parent,name)!=null)throw new IOException("目标文件在核对后已存在，原文件已保留");
-            temporary=DocumentsContract.createDocument(context.getContentResolver(),parent,"application/octet-stream",".chuan-"+Protocol.random()+".part");if(temporary==null)throw new IOException("无法在接收目录创建文件");
+            String mime="application/octet-stream";int dot=name.lastIndexOf('.');if(dot>0&&dot+1<name.length()){String ext=name.substring(dot+1).toLowerCase(Locale.ROOT);if("apk".equals(ext))mime="application/vnd.android.package-archive";else{String guessed=android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);if(guessed!=null&&!guessed.isEmpty())mime=guessed;}}
+            temporary=DocumentsContract.createDocument(context.getContentResolver(),parent,mime,".chuan-"+Protocol.random()+".part");if(temporary==null)throw new IOException("无法在接收目录创建文件");
             ParcelFileDescriptor descriptor=context.getContentResolver().openFileDescriptor(temporary,"w");if(descriptor==null)throw new IOException("无法写入接收目录");
             try{android.system.StructStatVfs fs=android.system.Os.fstatvfs(descriptor.getFileDescriptor());if(fs.f_bavail*fs.f_frsize<job.total+2L*1024*1024){descriptor.close();throw new IOException("所选接收目录所在存储空间不足");}}catch(android.system.ErrnoException|UnsupportedOperationException ignored){}
             try(ParcelFileDescriptor.AutoCloseOutputStream output=new ParcelFileDescriptor.AutoCloseOutputStream(descriptor);InputStream input=new FileInputStream(job.file)){Protocol.copy(input,output,job.total,null,bytes->{if(job.cancelled)throw new IOException("传输已取消");});output.flush();try{output.getFD().sync();}catch(SyncFailedException ignored){}}
@@ -69,5 +70,21 @@ final class StoragePublisher {
             Uri committed=DocumentsContract.renameDocument(context.getContentResolver(),temporary,name);if(committed==null)throw new IOException("目录提供方不支持提交文件");return committed.toString();
         }catch(Exception error){folders.clear();if(temporary!=null)try{DocumentsContract.deleteDocument(context.getContentResolver(),temporary);}catch(Exception ignored){}throw new IOException("保存到所选目录失败："+error.getMessage(),error);}
     }
-    void delete(Engine.Job job)throws IOException {if(job.directory||job.skipped||job.publicUri.isEmpty()||job.publicUri.startsWith("content://local.chuan.files/"))return;try{if(!DocumentsContract.deleteDocument(context.getContentResolver(),Uri.parse(job.publicUri)))throw new IOException("目录提供方拒绝删除");}catch(Exception error){throw new IOException(error.getMessage(),error);}}
+    void delete(Engine.Job job)throws IOException {
+        if(job.directory||job.skipped||job.publicUri.isEmpty()||job.publicUri.startsWith("content://local.chuan.files/"))return;
+        Uri uri=Uri.parse(job.publicUri);
+        try{
+            if(DocumentsContract.deleteDocument(context.getContentResolver(),uri))return;
+        }catch(FileNotFoundException ignored){return;}
+        catch(Exception error){
+            try(Cursor check=context.getContentResolver().query(uri,new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID},null,null,null)){
+                if(check==null||!check.moveToFirst())return;
+            }catch(Exception missing){return;}
+            throw new IOException(error.getMessage(),error);
+        }
+        try(Cursor check=context.getContentResolver().query(uri,new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID},null,null,null)){
+            if(check==null||!check.moveToFirst())return;
+        }catch(Exception missing){return;}
+        throw new IOException("目录提供方拒绝删除");
+    }
 }

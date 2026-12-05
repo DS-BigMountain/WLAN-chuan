@@ -18,6 +18,7 @@ import local.chuan.core.*;
 
 public final class MainActivity extends Activity {
     boolean pendingUpdatePermission=false;
+    String pendingInstallUri="",pendingInstallLabel="";
     void installUpdate(){
         try {
             Engine active=ChuanService.active;if(active!=null)for(Object item:(List<?>)active.snapshot().get("jobs"))if(((Number)((Map<?,?>)item).get("state")).intValue()<3)throw new IOException("当前存在未结束的传输，请结束任务后安装更新");
@@ -35,17 +36,30 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(Color.WHITE);getWindow().setNavigationBarColor(Color.rgb(245,246,248));getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         web=new WebView(this);web.setBackgroundColor(Color.WHITE);android.widget.FrameLayout content=new android.widget.FrameLayout(this);content.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);setContentView(content);content.setOnApplyWindowInsetsListener((view,insets)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.ime());view.setPadding(bars.left,bars.top,bars.right,bars.bottom);}return insets;});content.requestApplyInsets();
         WebSettings settings=web.getSettings();settings.setJavaScriptEnabled(true);settings.setCacheMode(WebSettings.LOAD_NO_CACHE);settings.setDomStorageEnabled(true);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);settings.setTextZoom(100);
-        web.addJavascriptInterface(new Bridge(),"ChuanNative");web.setWebViewClient(new WebViewClient(){
+        web.addJavascriptInterface(new Bridge(),"ChuanNative");
+        web.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onJsAlert(WebView view,String url,String text,JsResult result){
+                if(isFinishing()||isDestroyed()){result.cancel();return true;}
+                new AlertDialog.Builder(MainActivity.this).setMessage(text).setPositiveButton("确定",(d,w)->result.confirm()).setOnCancelListener(d->result.cancel()).show();
+                return true;
+            }
+            @Override public boolean onJsConfirm(WebView view,String url,String text,JsResult result){
+                if(isFinishing()||isDestroyed()){result.cancel();return true;}
+                new AlertDialog.Builder(MainActivity.this).setMessage(text).setNegativeButton("取消",(d,w)->result.cancel()).setPositiveButton("确定",(d,w)->result.confirm()).setOnCancelListener(d->result.cancel()).show();
+                return true;
+            }
+        });
+        web.setWebViewClient(new WebViewClient(){
             @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){Uri uri=request.getUrl();try{if(!uri.getScheme().equals("https")||!uri.getHost().equals("app.chuan.local")||uri.getPath().contains(".."))return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));String name=uri.getPath().substring(1);return new WebResourceResponse(Protocol.mime(name).split(";")[0],"UTF-8",getAssets().open(name));}catch(Exception error){return new WebResourceResponse("text/plain","UTF-8",404,"Not Found",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));}}
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return !"app.chuan.local".equals(request.getUrl().getHost());}
         });
-        AppUpdater.get(this);if(state!=null)pendingUpdatePermission=state.getBoolean("pendingUpdatePermission",false);
+        AppUpdater.get(this);if(state!=null){pendingUpdatePermission=state.getBoolean("pendingUpdatePermission",false);pendingInstallUri=state.getString("pendingInstallUri","");pendingInstallLabel=state.getString("pendingInstallLabel","");}
         collectShared(getIntent());startHost();web.loadUrl("https://app.chuan.local/native/app.html");
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},41);
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);collectShared(intent);}
     @Override protected void onStart(){super.onStart();AppUpdater.get(this).checkOnEntry();}
-    @Override protected void onSaveInstanceState(Bundle state){state.putBoolean("pendingUpdatePermission",pendingUpdatePermission);super.onSaveInstanceState(state);}
+    @Override protected void onSaveInstanceState(Bundle state){state.putBoolean("pendingUpdatePermission",pendingUpdatePermission);state.putString("pendingInstallUri",pendingInstallUri);state.putString("pendingInstallLabel",pendingInstallLabel);super.onSaveInstanceState(state);}
     void collectShared(Intent intent){if(intent==null)return;String action=intent.getAction();if(Intent.ACTION_SEND.equals(action)){Uri uri=intent.getParcelableExtra(Intent.EXTRA_STREAM);if(uri!=null)shared.add(uri);}else if(Intent.ACTION_SEND_MULTIPLE.equals(action)){ArrayList<Uri> uris=intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);if(uris!=null)shared.addAll(uris);}}
     String name(Uri uri)throws IOException {try(Cursor row=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(row!=null&&row.moveToFirst()&&!row.isNull(0))return row.getString(0);}String path=uri.getLastPathSegment();if(path==null)throw new IOException("无法读取文件名");return path;}
     void persist(Uri uri,int flags){try{getContentResolver().takePersistableUriPermission(uri,flags&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION));}catch(SecurityException ignored){}}
@@ -62,7 +76,7 @@ public final class MainActivity extends Activity {
             if(rows==null)throw new IOException("无法读取文件夹");while(rows.moveToNext()){Uri child=DocumentsContract.buildDocumentUriUsingTree(tree,rows.getString(0));String path=Protocol.safePath(relative+"/"+rows.getString(1));if(rows.getString(2).equals(DocumentsContract.Document.MIME_TYPE_DIR))walk(tree,child,path,out,depth+1);else{out.add(source(child,path));long limit=engine().config.maxFiles;if(limit>0&&out.size()>limit)throw new IOException("超过单批文件数量上限");}}
         }
     }
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==701){boolean resume=pendingUpdatePermission;pendingUpdatePermission=false;if(resume&&getPackageManager().canRequestPackageInstalls())installUpdate();else message("安装授权未开启，已保留下载的更新包");return;}if(result!=RESULT_OK||data==null)return;
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==701){boolean resume=pendingUpdatePermission;pendingUpdatePermission=false;if(resume&&getPackageManager().canRequestPackageInstalls())installUpdate();else message("安装授权未开启，已保留下载的更新包");return;}if(request==702){String uriText=pendingInstallUri,label=pendingInstallLabel;pendingInstallUri="";pendingInstallLabel="";if(!uriText.isEmpty()&&getPackageManager().canRequestPackageInstalls())installApk(Uri.parse(uriText),label);else if(!uriText.isEmpty())message("未开启安装未知应用权限，无法直接安装此安装包");return;}if(result!=RESULT_OK||data==null)return;
         if(request==6){Uri target=data.getData();if(target!=null)files.execute(()->{File log=null;try{log=engine().exportDiagnostics();try(InputStream input=new FileInputStream(log);OutputStream output=getContentResolver().openOutputStream(target,"wt")){if(output==null)throw new IOException("无法写入日志文件");byte[] buffer=new byte[65536];int count;while((count=input.read(buffer))!=-1)output.write(buffer,0,count);}message("诊断日志已导出");}catch(Exception error){message("日志导出失败："+error.getMessage());}finally{if(log!=null)log.delete();}});return;}
         if(request==3){Uri tree=data.getData();if(tree==null)return;try{getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);ChuanService.prefs(this).edit().putString("receiveTree",tree.toString()).apply();message("接收目录已保存");}catch(Exception error){message("无法保存目录授权："+error.getMessage());}return;}
         String target=pickerTarget;
@@ -72,7 +86,64 @@ public final class MainActivity extends Activity {
             else engine().send(target,selected);
         }catch(Exception error){message(error.getMessage());}});
     }
-    void showFile(Uri uri,String label,boolean share){runOnUiThread(()->{try{String mime=getContentResolver().getType(uri);Intent intent=share?new Intent(Intent.ACTION_SEND).setType(mime==null?"application/octet-stream":mime).putExtra(Intent.EXTRA_STREAM,uri):new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime==null?"application/octet-stream":mime);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);intent.setClipData(ClipData.newUri(getContentResolver(),label,uri));startActivity(Intent.createChooser(intent,share?"分享接收文件":"打开接收文件"));}catch(Exception error){message(error.getMessage());}});}
+    static String fileExtension(String value){if(value==null)return "";int slash=Math.max(value.lastIndexOf('/'),value.lastIndexOf('\\'));String base=slash>=0?value.substring(slash+1):value;int dot=base.lastIndexOf('.');return dot>0&&dot+1<base.length()?base.substring(dot+1).toLowerCase(Locale.ROOT):"";}
+    String resolveMime(Uri uri,String label){String ext=fileExtension(label);if(ext.isEmpty())ext=fileExtension(uri.getLastPathSegment());if("apk".equals(ext))return "application/vnd.android.package-archive";String mime=getContentResolver().getType(uri);if(mime!=null&&!mime.isEmpty()&&!"application/octet-stream".equalsIgnoreCase(mime))return mime;if(!ext.isEmpty()){String guessed=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);if(guessed!=null&&!guessed.isEmpty())return guessed;}return "application/octet-stream";}
+    boolean isApk(Uri uri,String label,String mime){if("application/vnd.android.package-archive".equalsIgnoreCase(mime))return true;return "apk".equals(fileExtension(label))||"apk".equals(fileExtension(uri.getLastPathSegment()));}
+    void launchApkInstaller(Uri apkUri,String label){runOnUiThread(()->{if(isFinishing()||isDestroyed())return;try{Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(apkUri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);intent.setClipData(ClipData.newUri(getContentResolver(),label,apkUri));try{startActivity(intent);}catch(ActivityNotFoundException ignored){Intent fallback=new Intent(Intent.ACTION_INSTALL_PACKAGE).setData(apkUri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);fallback.setClipData(ClipData.newUri(getContentResolver(),label,apkUri));startActivity(fallback);}}catch(Exception error){message("无法打开安装包："+error.getMessage());}});}
+    void installApk(Uri uri,String label){runOnUiThread(()->{try{if(!getPackageManager().canRequestPackageInstalls()){pendingInstallUri=uri.toString();pendingInstallLabel=label;message("请开启安装未知应用权限，授权后将自动打开安装包");startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())),702);return;}if("local.chuan.files".equals(uri.getAuthority())){launchApkInstaller(uri,label);return;}files.execute(()->{try{File dir=new File(getCacheDir(),"install");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("无法创建安装缓存目录");File[] old=dir.listFiles();if(old!=null)for(File f:old)f.delete();String base=label==null?"package.apk":label;int slash=Math.max(base.lastIndexOf('/'),base.lastIndexOf('\\'));if(slash>=0)base=base.substring(slash+1);String safe=base.replaceAll("[^A-Za-z0-9._-]","_");if(safe.isEmpty()||safe.equals(".")||safe.equals(".."))safe="package.apk";if(!safe.toLowerCase(Locale.ROOT).endsWith(".apk"))safe+=".apk";File target=new File(dir,safe);try(InputStream input=getContentResolver().openInputStream(uri);FileOutputStream output=new FileOutputStream(target)){if(input==null)throw new IOException("无法读取安装包文件");byte[] buffer=new byte[128*1024];int read;while((read=input.read(buffer))>=0)output.write(buffer,0,read);output.getFD().sync();}launchApkInstaller(ChuanProvider.installUri(safe),base);}catch(Exception error){message("准备安装包失败："+error.getMessage());}});}catch(Exception error){message("无法打开安装包："+error.getMessage());}});}
+    boolean tryLaunchFolder(Intent intent){try{startActivity(intent);return true;}catch(Exception ignored){return false;}}
+    String receiveDirectoryLabel(){
+        String treeStr=ChuanService.prefs(this).getString("receiveTree","");
+        if(!treeStr.isEmpty()){
+            try{
+                String docId=DocumentsContract.getTreeDocumentId(Uri.parse(treeStr));
+                if(docId!=null){
+                    int colon=docId.indexOf(':');
+                    String rel=colon>=0?docId.substring(colon+1):docId;
+                    if(!rel.isEmpty())return rel;
+                }
+            }catch(Exception ignored){}
+            return "已授权的系统目录";
+        }
+        return "Android/data/"+getPackageName()+"/files/Download/传";
+    }
+    void openReceiveDirectory(){runOnUiThread(()->{
+        String treeStr=ChuanService.prefs(this).getString("receiveTree","");
+        if(!treeStr.isEmpty()){
+            Uri tree=Uri.parse(treeStr);
+            String docId=null;
+            try{docId=DocumentsContract.getTreeDocumentId(tree);}catch(Exception ignored){}
+            if(docId!=null){
+                Uri treeDoc=DocumentsContract.buildDocumentUriUsingTree(tree,docId);
+                if(tryLaunchFolder(new Intent(Intent.ACTION_VIEW).setDataAndType(treeDoc,DocumentsContract.Document.MIME_TYPE_DIR).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK)))return;
+                Uri directDoc=DocumentsContract.buildDocumentUri(tree.getAuthority(),docId);
+                if(tryLaunchFolder(new Intent(Intent.ACTION_VIEW).setDataAndType(directDoc,DocumentsContract.Document.MIME_TYPE_DIR).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK)))return;
+                if(tryLaunchFolder(new Intent(Intent.ACTION_VIEW).setDataAndType(treeDoc,"resource/folder").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK)))return;
+            }
+            if(tryLaunchFolder(new Intent(Intent.ACTION_VIEW).setDataAndType(tree,DocumentsContract.Document.MIME_TYPE_DIR).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK)))return;
+            if(tryLaunchFolder(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))return;
+            message("无法拉起系统文件管理器打开该目录");
+            return;
+        }
+        File dir=ChuanService.root(this);
+        dir.mkdirs();
+        try{
+            String extRoot=Environment.getExternalStorageDirectory().getCanonicalPath();
+            String dirPath=dir.getCanonicalPath();
+            if(dirPath.startsWith(extRoot+File.separator)){
+                String rel=dirPath.substring(extRoot.length()+1).replace(File.separatorChar,'/');
+                Uri extDoc=DocumentsContract.buildDocumentUri("com.android.externalstorage.documents","primary:"+rel);
+                if(tryLaunchFolder(new Intent(Intent.ACTION_VIEW).setDataAndType(extDoc,DocumentsContract.Document.MIME_TYPE_DIR).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))return;
+                if(tryLaunchFolder(new Intent(Intent.ACTION_VIEW).setDataAndType(extDoc,"resource/folder").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))return;
+            }
+        }catch(Exception ignored){}
+        if(tryLaunchFolder(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))){
+            message("当前使用应用私有目录，已打开系统下载目录；可点击“修改”选择公共文件夹");
+            return;
+        }
+        message("无法打开系统文件夹，请点击“修改”选择公共接收目录");
+    });}
+    void showFile(Uri uri,String label,boolean share){runOnUiThread(()->{try{String mime=resolveMime(uri,label);if(!share&&isApk(uri,label,mime)){installApk(uri,label);return;}Intent intent=share?new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri):new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);intent.setClipData(ClipData.newUri(getContentResolver(),label,uri));startActivity(Intent.createChooser(intent,share?"分享接收文件":"打开接收文件"));}catch(Exception error){message(error.getMessage());}});}
     void open(long id,boolean share){try{Engine.Job job=engine().find(id);if(job==null||job.publicUri.isEmpty())throw new IOException("当前记录没有可打开的接收文件");showFile(Uri.parse(job.publicUri),job.name,share);}catch(Exception error){message(error.getMessage());}}
     final class Bridge {
         @JavascriptInterface public void checkUpdate(){AppUpdater.get(MainActivity.this).check();}
@@ -81,7 +152,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void cancelUpdate(){AppUpdater.get(MainActivity.this).cancel();}
         @JavascriptInterface public void installUpdate(){runOnUiThread(()->MainActivity.this.installUpdate());}
         @JavascriptInterface public void updatePage(){runOnUiThread(()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(UpdateRelease.PAGE)));}catch(Exception error){message(error.getMessage());}});}
-        @JavascriptInterface public String state(){try{Engine value=ChuanService.active;Map<String,Object> state=value==null?Json.map("running",false,"notice",ChuanService.status,"name",ChuanService.prefs(MainActivity.this).getString("name",Build.MODEL),"version",Engine.VERSION,"peers",Collections.emptyList(),"jobs",Collections.emptyList(),"requests",Collections.emptyList(),"addresses",Collections.emptyList()):value.snapshot();state.put("update",AppUpdater.get(MainActivity.this).state());state.put("sharedCount",shared.size());state.put("receiveTree",ChuanService.prefs(MainActivity.this).getString("receiveTree","").isEmpty()?"应用接收目录":"已授权的系统目录");return Json.stringify(state);}catch(Exception error){return Json.stringify(Json.map("error",error.getMessage()));}}
+        @JavascriptInterface public String state(){try{Engine value=ChuanService.active;Map<String,Object> state=value==null?Json.map("running",false,"notice",ChuanService.status,"name",ChuanService.prefs(MainActivity.this).getString("name",Build.MODEL),"version",Engine.VERSION,"peers",Collections.emptyList(),"jobs",Collections.emptyList(),"requests",Collections.emptyList(),"addresses",Collections.emptyList()):value.snapshot();state.put("update",AppUpdater.get(MainActivity.this).state());state.put("sharedCount",shared.size());state.put("receiveTree",receiveDirectoryLabel());return Json.stringify(state);}catch(Exception error){return Json.stringify(Json.map("error",error.getMessage()));}}
         @JavascriptInterface public void pickFiles(String target){runOnUiThread(()->{pickerTarget=target;Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);startActivityForResult(intent,1);});}
         @JavascriptInterface public void pickFolder(String target){runOnUiThread(()->{pickerTarget=target;startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),2);});}
         @JavascriptInterface public void sendShared(String target){List<Uri> pending;synchronized(shared){pending=new ArrayList<>(shared);}if(pending.isEmpty())return;files.execute(()->{try{List<Engine.Source> selected=new ArrayList<>();for(Uri uri:pending)selected.add(source(uri,name(uri)));engine().send(target,selected);synchronized(shared){shared.removeAll(pending);}}catch(Exception error){message(error.getMessage());}});}
@@ -99,6 +170,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void ping(String target){try{engine().ping(target);}catch(Exception error){message(error.getMessage());}}
         @JavascriptInterface public void note(String ip,String note){try{engine().note(ip,note);}catch(Exception error){message(error.getMessage());}}
         @JavascriptInterface public void refresh(){try{engine().refresh();}catch(Exception ignored){}}
+        @JavascriptInterface public void openReceiveDirectory(){MainActivity.this.openReceiveDirectory();}
         @JavascriptInterface public String listReceived(String path,int offset){try{return new ReceivedFiles(MainActivity.this).list(path,offset);}catch(Exception error){return Json.stringify(Json.map("error",error.getMessage()));}}
         @JavascriptInterface public void openStored(String path){try{showFile(new ReceivedFiles(MainActivity.this).uri(path),path,false);}catch(Exception error){message(error.getMessage());}}
         @JavascriptInterface public void shareStored(String path){try{showFile(new ReceivedFiles(MainActivity.this).uri(path),path,true);}catch(Exception error){message(error.getMessage());}}

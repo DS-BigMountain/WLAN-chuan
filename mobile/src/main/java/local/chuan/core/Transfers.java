@@ -41,7 +41,7 @@ final class Transfers {
             }response(output,200,"OK","0","text/plain",cors);
         }
     }
-    static boolean permanent(String message){return message!=null&&(message.contains("同名文件")||message.contains("类型冲突")||message.contains("原文件已保留")||message.contains("源文件")||message.contains("文件长度发生变化")||message.contains("文件路径已变更"));}
+    static boolean permanent(String message){return message!=null&&(message.contains("同名文件")||message.contains("类型冲突")||message.contains("原文件已保留")||message.contains("源文件")||message.contains("文件长度发生变化")||message.contains("文件路径已变更")||message.contains("目标路径越界"));}
     void queueRetry(Peer peer,Job job){
         if(peer.browser&&peer.owner.isEmpty()){synchronized(e.lock){if(job.cancelled||!e.running)return;job.retryDeadline=0;job.retryExpired=false;job.retryPending=false;job.error="";}try{job.recipient=recipient(peer.id);e.state(job,1,"");synchronized(e.lock){job.activity="等待浏览器接收";e.trace(job);}}catch(IOException error){e.state(job,5,error.getMessage());}return;}
         if(peer.browser&&!peer.owner.isEmpty()&&job.directOutgoing){synchronized(e.lock){if(job.cancelled||!e.running)return;job.retryDeadline=0;job.retryExpired=false;job.retryPending=false;job.error="";}e.sends.execute(()->queueDirectBrowser(peer,job));return;}
@@ -50,13 +50,15 @@ final class Transfers {
         e.retries.execute(()->retryAttempt(peer,job));
     }
     void retryAttempt(Peer peer,Job job){
+        try{
         if(!e.running||job.cancelled){job.retryDeadline=0;job.retryPending=false;return;}
         if(job.paused&&!job.remotePaused){job.retryDeadline=now()+30000;e.retries.schedule(()->retryAttempt(peer,job),400,java.util.concurrent.TimeUnit.MILLISECONDS);return;}if(job.remotePaused)job.retryDeadline=now()+30000;
         if(now()>=job.retryDeadline)job.retryExpired=true;
-        if(!job.retryExpired)try{String state=e.request(peer,"POST","/api/retry-upload/"+job.upload,Collections.singletonMap("X-Chuan-Batch",job.batchId),"",4000,job);if(state.equals("7")){job.remotePaused=true;job.paused=true;job.retryDeadline=now()+30000;}else if(state.equals("3")){job.done=job.total;e.state(job,3,"");}else if(state.equals("8")){job.remotePaused=false;job.paused=false;job.retryDeadline=now()+30000;job.activity="等待浏览器继续保存";}else{if(job.remotePaused){job.remotePaused=false;job.paused=false;job.retryDeadline=now()+30000;}sendOne(peer,job);}}catch(IOException error){if(error.getMessage()!=null&&error.getMessage().contains("410")){job.cancelled=true;e.state(job,4,"接收端已取消本次传输");}else e.state(job,5,error.getMessage());}
+        if(!job.retryExpired)try{String state=e.request(peer,"POST","/api/retry-upload/"+job.upload,Collections.singletonMap("X-Chuan-Batch",job.batchId),"",4000,job);if(state.equals("7")){job.remotePaused=true;job.paused=true;job.retryDeadline=now()+30000;}else if(state.equals("3")){job.done=job.total;e.state(job,3,"");}else if(state.equals("8")){job.remotePaused=false;job.paused=false;job.retryDeadline=now()+30000;job.activity="等待浏览器继续保存";}else{if(job.remotePaused){job.remotePaused=false;job.paused=false;job.retryDeadline=now()+30000;}sendOne(peer,job);}}catch(Exception error){String msg=error.getMessage();if(msg!=null&&msg.contains("410")){job.cancelled=true;e.state(job,4,"接收端已取消本次传输");}else e.state(job,5,msg==null?"重试失败":msg);}
         synchronized(e.lock){if(job.state==3||job.cancelled||job.retryExpired||permanent(job.error)){job.retryDeadline=0;job.retryPending=false;job.activity="";e.trace(job);if(job.retryExpired&&job.state!=3)e.state(job,5,"传输失败超时（自动重试已达 30 秒）");}
             else{job.state=1;job.activity="独立通道自动重试中";e.trace(job);e.retries.schedule(()->retryAttempt(peer,job),400,java.util.concurrent.TimeUnit.MILLISECONDS);return;}}
-        if(job.retryExpired||permanent(job.error))try{e.request(peer,"POST","/api/batch-status",Collections.singletonMap("X-Chuan-Batch",job.batchId),job.upload+"\t5\t"+hex(job.error)+"\n",4000);}catch(IOException ignored){}
+        if(job.retryExpired||permanent(job.error))try{e.request(peer,"POST","/api/batch-status",Collections.singletonMap("X-Chuan-Batch",job.batchId),job.upload+"\t5\t"+hex(job.error==null?"":job.error)+"\n",4000);}catch(IOException ignored){}
+        }catch(Throwable error){synchronized(e.lock){job.retryDeadline=0;job.retryPending=false;job.activity="";}String msg=error.getMessage();e.state(job,5,msg==null||msg.isEmpty()?"重试异常中断":msg);}
     }
     void batchFiles(InputStream input,OutputStream output,Header h,String ip,Session session,boolean status)throws IOException {
         batchFiles(input,output,h,ip,session,status,null,"");
@@ -281,9 +283,10 @@ final class Transfers {
             if(!recipient.isEmpty()){job.state=1;waitBrowser(job,output,208);job.sockets.remove(socket);return;}
             e.state(job,3,"");job.sockets.remove(socket);response(output,208,"Already Reported",Json.stringify(Json.map("id",String.valueOf(job.id),"skipped",true)),"application/json",cors);return;
         }
-        long available=base.getUsableSpace();if(total-resumeOffset>available||available-(total-resumeOffset)<2L*1024*1024){e.state(job,5,"接收空间不足");response(output,507,"Insufficient Storage","接收空间不足","text/plain",cors);return;}
-        File temporary=resumeKey.isEmpty()?File.createTempFile(".chuan-",".part",base):Resume.file(base,effectiveOwner,name,total,resumeKey),destination;
+        long available=base.getUsableSpace();if(total-resumeOffset>available||available-(total-resumeOffset)<2L*1024*1024){e.state(job,5,"接收空间不足");response(output,507,"Insufficient Storage","接收空间不足","text/plain",cors);job.sockets.remove(socket);return;}
+        File temporary=null,destination;
         try{
+            temporary=resumeKey.isEmpty()?File.createTempFile(".chuan-",".part",base):Resume.file(base,effectiveOwner,name,total,resumeKey);
             File parent;if(folderRoot!=null){String suffix=name.substring(name.indexOf('/')+1);parent=new File(folderRoot,suffix).getParentFile();}else parent=new File(base,name).getParentFile();
             if(!parent.isDirectory()&&!parent.mkdirs())throw new IOException("无法创建接收目录");if(!parent.getCanonicalPath().startsWith(base.getCanonicalPath()+File.separator)&&!parent.getCanonicalFile().equals(base.getCanonicalFile()))throw new IOException("文件路径越界");
             safeDestination(base,temporary);MessageDigest hash=checksum?sha():null;
@@ -300,7 +303,7 @@ final class Transfers {
             if(!job.staging){job.publicUri=e.publish(job);if(e.platform.externalStorage()&&!job.publicUri.isEmpty()){Source published=e.platform.publishedSource(job,job.publicUri,name);if(published!=null)job.source=published;if(destination.delete())job.file=null;}}
             if(!recipient.isEmpty()){job.state=1;waitBrowser(job,output);return;}
             e.state(job,3,"");response(output,201,"Created",browser?Json.stringify(Json.map("id",String.valueOf(job.id))):destination.getName(),browser?"application/json; charset=utf-8":"text/plain; charset=utf-8",cors);
-        }catch(Exception error){if(resumeKey.isEmpty()||String.valueOf(error.getMessage()).contains("SHA-256"))temporary.delete();e.state(job,job.paused?5:job.cancelled?4:5,job.cancelled?"接收端已取消本次传输":error.getMessage()==null?"传输中断":error.getMessage());response(output,422,"Unprocessable Content",job.error,"text/plain; charset=utf-8",cors);}finally{job.sockets.remove(socket);}
+        }catch(Throwable error){if(temporary!=null&&(resumeKey.isEmpty()||String.valueOf(error.getMessage()).contains("SHA-256")))temporary.delete();String reason=error.getMessage();e.state(job,job.paused?5:job.cancelled?4:5,job.cancelled?"接收端已取消本次传输":(reason==null||reason.isEmpty()?"传输中断":reason));try{response(output,422,"Unprocessable Content",job.error,"text/plain; charset=utf-8",cors);}catch(IOException ignored){}}finally{job.sockets.remove(socket);}
     }
     void waitBrowser(Job job,OutputStream output)throws IOException {waitBrowser(job,output,201);}
     void waitBrowser(Job job,OutputStream output,int success)throws IOException {long alive=0;while(e.running&&!job.cancelled&&job.state<3){synchronized(e.lock){try{e.lock.wait(250);}catch(InterruptedException error){Thread.currentThread().interrupt();break;}}if(now()-alive>2000){ascii(output,"HTTP/1.1 102 Processing\r\n\r\n");alive=now();}}if(job.state<3)e.state(job,4,"浏览器未完成接收");response(output,job.state==3?success:409,job.state==3?"Created":"Conflict",job.error,"text/plain; charset=utf-8");}
@@ -670,7 +673,19 @@ final class Transfers {
         try{e.approvals.execute(task);}catch(java.util.concurrent.RejectedExecutionException ignored){}
     }
     static void safeDestination(File base,File path)throws IOException {
-        File absolute=path.getAbsoluteFile();if(!absolute.getCanonicalFile().equals(absolute)||!absolute.toPath().normalize().startsWith(base.getAbsoluteFile().toPath().normalize()))throw new IOException("目标路径越界或包含链接");
+        java.nio.file.Path absBase=base.getAbsoluteFile().toPath().normalize();
+        java.nio.file.Path absPath=path.getAbsoluteFile().toPath().normalize();
+        if(!absPath.startsWith(absBase))throw new IOException("目标路径越界或包含链接");
+        java.nio.file.Path canonicalBase=base.getCanonicalFile().toPath().normalize();
+        java.nio.file.Path canonicalPath=path.getCanonicalFile().toPath().normalize();
+        if(!canonicalPath.startsWith(canonicalBase))throw new IOException("目标路径越界或包含链接");
+        // Verify that no path segment beneath base is a symbolic link while allowing Android ancestor symlinks (e.g. /data/user/0 -> /data/data).
+        java.nio.file.Path current=canonicalBase;
+        for(java.nio.file.Path part:absBase.relativize(absPath)){
+            if(part.toString().isEmpty())continue;
+            current=current.resolve(part);
+            if(java.nio.file.Files.isSymbolicLink(current))throw new IOException("目标路径越界或包含链接");
+        }
     }
     interface Check {void run()throws IOException;}
     static String digest(InputStream stream,Check check)throws IOException {try(InputStream input=stream){MessageDigest hash=sha();byte[] buffer=new byte[256*1024];int count;while((count=input.read(buffer))!=-1){check.run();hash.update(buffer,0,count);}return hex(hash.digest());}}

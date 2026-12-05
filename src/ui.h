@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <string>
@@ -54,6 +55,46 @@ struct Canvas {
         brush->SetColor(color);
         target->DrawTextW(s.c_str(), static_cast<UINT32>(s.size()), font, D2D1::RectF(x, y, x + w, y + h),
                           brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+    static float MeasureTextWidth(IDWriteFactory *write, const std::wstring &s, IDWriteTextFormat *font, float maxWidth = 2000.f) {
+        if (!write || !font || s.empty()) return 0.f;
+        IDWriteTextLayout *layout = nullptr;
+        float width = 0.f;
+        if (SUCCEEDED(write->CreateTextLayout(s.c_str(), static_cast<UINT32>(s.size()), font, maxWidth, 200.f, &layout)) && layout) {
+            layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            DWRITE_TEXT_METRICS metrics{};
+            if (SUCCEEDED(layout->GetMetrics(&metrics)))
+                width = metrics.widthIncludingTrailingWhitespace;
+            layout->Release();
+        }
+        return width;
+    }
+    void IconText(IDWriteFactory *write, int glyph, const std::wstring &s, float x, float y, float w, float h,
+                  IDWriteTextFormat *font, D2D1_COLOR_F textColor, float iconGray,
+                  float iconSize = 16.f, float gap = 6.f, bool centered = true) {
+        const float factor = iconSize / 24.f;
+        const float iconY = y + (h - iconSize) * 0.5f;
+        if (centered) {
+            const float textW = MeasureTextWidth(write, s, font, std::max(0.f, w - iconSize - gap));
+            const float totalW = iconSize + gap + textW;
+            const float startX = x + std::max(0.f, (w - totalW) * 0.5f);
+            Icon(glyph, startX, iconY, iconGray, factor);
+            const float textX = startX + iconSize + gap;
+            TextColor(s, textX, y, std::max(0.f, x + w - textX), h, font, textColor, DWRITE_TEXT_ALIGNMENT_LEADING);
+        } else {
+            Icon(glyph, x, iconY, iconGray, factor);
+            const float textX = x + iconSize + gap;
+            TextColor(s, textX, y, std::max(0.f, x + w - textX), h, font, textColor, DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+    }
+    void CircleColor(float x, float y, float radius, D2D1_COLOR_F color, bool fill = true) {
+        if (!brush) return;
+        brush->SetColor(color);
+        auto e = D2D1::Ellipse(D2D1::Point2F(x, y), radius, radius);
+        if (fill)
+            target->FillEllipse(e, brush);
+        else
+            target->DrawEllipse(e, brush, 1.5f);
     }
     void Box(float x, float y, float w, float h, float radius, float fill, float border = -1) {
         auto r = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), radius, radius);

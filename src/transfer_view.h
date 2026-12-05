@@ -21,7 +21,7 @@ inline std::string TransferGroup(const Transfer &job) {
 inline bool ProcessingFile(const Transfer &job) {
     return !job.removed&&job.state<State::Completed&&(job.state==State::Running||
         (!job.activity.empty()&&job.activity!=L"等待发送端打包 ZIP"&&job.activity!=L"等待重试数据"&&job.activity!=L"等待接收方确认"&&
-         job.activity!=L"等待核对同名文件"&&job.activity!=L"等待打包文件"&&job.activity!=L"已就绪，等待传输"&&job.activity!=L"等待浏览器接收"&&job.activity!=L"等待发送页面恢复"&&job.activity!=L"等待接收页面恢复"));
+         job.activity!=L"等待核对同名文件"&&job.activity!=L"等待打包文件"&&job.activity!=L"已就绪，等待传输"&&job.activity!=L"等待浏览器接收"&&job.activity!=L"等待发送页面恢复"&&job.activity!=L"等待接收页面恢复"&&job.activity!=L"等待目标设备上线"));
 }
 inline std::wstring TransferAction(const Transfer &job) {
     if(job.state>=State::Completed)return TransferText(job);
@@ -99,7 +99,7 @@ inline std::vector<TransferRow> TransferRows(const std::vector<Transfer> &jobs, 
                 deferred+=job->activity==L"等待核对同名文件"||job->activity==L"等待打包文件";
                 ready+=job->activity==L"已就绪，等待传输";
             }
-            if(job->state<State::Completed){browserReady|=job->activity==L"等待浏览器接收";if(job->activity==L"等待发送页面恢复"||job->activity==L"等待接收页面恢复")idleAction=TransferAction(*job);}
+            if(job->state<State::Completed){browserReady|=job->activity==L"等待浏览器接收";if(job->activity==L"等待发送页面恢复"||job->activity==L"等待接收页面恢复"||job->activity==L"等待目标设备上线")idleAction=TransferAction(*job);}
             row.currentCount+=ProcessingFile(*job);
             row.awaitingApproval|=job->awaitingApproval;if(job->state<State::Completed)row.paused&=job->paused;
             if (ProcessingFile(*job) &&
