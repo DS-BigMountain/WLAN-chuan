@@ -10,7 +10,7 @@ import static local.chuan.core.Protocol.*;
 
 /** Chuan protocol 1 host. No Android dependencies: exercised against the Windows host on the JVM. */
 public final class Engine implements Closeable {
-    public static final String VERSION="2.6.0";
+    public static final String VERSION="2.6.1";
     static final long BROWSER_PRESENCE_GRACE=5*60*1000L;
     public static final class Config {
         public volatile String id=random(),name="Android 手机";
@@ -50,7 +50,7 @@ public final class Engine implements Closeable {
         public final long id;public String name,peer,error="",activity="",resumeActivity="",webTab="",nativeOwner="",folderId="",folderName="",batchId="",owner="",recipient="",target="",upload="",displaySender="",publicUri="",stage="",storageKey="",asyncOfferKey="";
         public long total,done,folderTotal,folderCount,started=now(),finished;
         public int state,item;public double speed;public boolean directory,skipped,folderStopped;public boolean receiving,requestOnly,awaitingApproval,staging,nativeHidden,removed;
-        public volatile long retryDeadline;public volatile boolean retryExpired;public volatile boolean cancelled;public boolean retryPending,announced,browserPaused,verificationPending;public String selection;public List<Item> offerItems=Collections.emptyList();
+        public volatile long retryDeadline;public volatile boolean retryExpired;public volatile boolean cancelled;public boolean retryPending,announced,offerApproved,browserPaused,verificationPending;public String selection;public List<Item> offerItems=Collections.emptyList();
         public File file;public Source source;public ZipStore.Plan archivePlan;public List<Source> archiveSources=Collections.emptyList();final Set<Socket> sockets=ConcurrentHashMap.newKeySet();final Set<String> hiddenClients=new HashSet<>();
         boolean direct,directParallel,directOutgoing;
         String directOrigin="",directSenderIp="",directSenderId="",directSenderInstance="",directToken="";
@@ -234,7 +234,7 @@ public final class Engine implements Closeable {
     public void send(String target,List<Source> files,boolean forceZip){try{Peer peer=peer(target);sends.execute(()->transfers.send(peer,files,forceZip));}catch(Exception error){notice=error.getMessage();}}
     public void retry(long id){try{
         Job previous;Peer destination;synchronized(lock){previous=jobs.get(id);destination=previous==null?null:peer(previous.target);}
-        if(previous!=null&&previous.state==5&&!previous.receiving&&previous.source!=null&&!previous.retryPending){Job replacement; synchronized(lock){replacement=job(previous.name,previous.peer,previous.total,false);replacement.source=previous.source;replacement.archivePlan=previous.archivePlan;replacement.directory=previous.directory;replacement.target=previous.target;replacement.batchId=previous.batchId;replacement.upload=previous.upload;replacement.item=previous.item;replacement.folderId=previous.folderId;replacement.folderName=previous.folderName;replacement.folderCount=previous.folderCount;replacement.folderTotal=previous.folderTotal;replacement.displaySender=previous.displaySender;replacement.storageKey=previous.storageKey;replacement.archiveSources=previous.archiveSources;previous.nativeHidden=true;}transfers.queueRetry(destination,replacement);return;}
+        if(previous!=null&&previous.state==5&&!previous.receiving&&previous.source!=null&&!previous.retryPending&&previous.offerApproved&&!previous.nativeHidden&&!Transfers.permanent(previous.error)){Job replacement; synchronized(lock){replacement=job(previous.name,previous.peer,previous.total,false);replacement.source=previous.source;replacement.archivePlan=previous.archivePlan;replacement.directory=previous.directory;replacement.target=previous.target;replacement.batchId=previous.batchId;replacement.upload=previous.upload;replacement.item=previous.item;replacement.folderId=previous.folderId;replacement.folderName=previous.folderName;replacement.folderCount=previous.folderCount;replacement.folderTotal=previous.folderTotal;replacement.displaySender=previous.displaySender;replacement.storageKey=previous.storageKey;replacement.archiveSources=previous.archiveSources;replacement.offerApproved=previous.offerApproved;previous.nativeHidden=true;}transfers.queueRetry(destination,replacement);return;}
         final List<Source> files=new ArrayList<>();final Job selected;final Peer target;
         synchronized(lock){selected=jobs.get(id);if(selected==null||selected.receiving||!selected.owner.isEmpty()||selected.source==null||selected.state<4||selected.retryPending)throw new IOException("此发送记录暂时无法重试");target=peer(selected.target);
             for(Job job:jobs.values())if(job.target.equals(selected.target)&&job.source!=null&&job.state<3&&(job.source==selected.source||!selected.folderId.isEmpty()&&job.folderName.equals(selected.folderName)))throw new IOException("此项目已有进行中的发送任务");

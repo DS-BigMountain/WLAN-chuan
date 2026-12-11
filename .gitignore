@@ -5,6 +5,7 @@
 __pycache__/
 *.py[cod]
 /core-scenarios-*/
+/storage-scenarios-*/
 /.codex/
 /.env
 /.env.*

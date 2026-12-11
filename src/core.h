@@ -23,7 +23,7 @@ namespace chuan {
 class SegmentConnections;
 namespace diagnostic { class Log; }
 namespace archive { struct Artifact; struct Plan; }
-inline constexpr wchar_t Version[] = L"2.6.0";
+inline constexpr wchar_t Version[] = L"2.6.1";
 inline constexpr unsigned short DefaultPort = 45871;
 inline constexpr unsigned short DefaultDiscoveryPort = 45872;
 namespace fs = std::filesystem;
@@ -179,6 +179,7 @@ class Engine {
         int traceState=-1;std::wstring tracePhase,traceError;
         uint64_t traceAt=0,traceCreated=0,traceSample=0,traceBytes=0;
         bool announced = false;
+        bool offerApproved = false;
         uint64_t finishedAt = 0;
         std::atomic<uint64_t> progressBase{0};
         std::atomic<uint64_t> retryDeadline{0};

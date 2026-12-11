@@ -2000,7 +2000,14 @@ bool Engine::HandleWeb(SOCKET s, const std::string &ip, const std::string &metho
                 if (browsers_.size() >= 128) { Reply(s, 503, "Service Unavailable"); return true; }
             }
             auto &current = browsers_[client];
-            if (current.id.empty()) { current.id = L"web:" + Wide(client); current.token = Hex(Utf8(Guid())); }
+            if (current.id.empty()) {
+                Hash peerHash;
+                const auto seed = Utf8(config_.id) + ":" + client;
+                peerHash.Add(seed.data(), seed.size());
+                const auto digest = peerHash.Finish();
+                current.id = L"web:" + Wide(Hex(std::string(reinterpret_cast<const char *>(digest.data()), 16)));
+                current.token = Hex(Utf8(Guid()));
+            }
             current.name = name;
             current.ip = ip;
             current.origin = "http://" + host;
@@ -3418,6 +3425,7 @@ void Engine::StartSendBatch(const Peer &peer, const Config &cfg, std::vector<Sen
                     if(registered)declared.insert(index);
                     if(!registered&&status!=404&&status!=405){SetState(f.job,State::Failed,L"接收端未确认传输清单");continue;}
                 }
+                {std::lock_guard lock(mutex_);f.job->offerApproved=true;}
                 SetState(f.job,State::Queued);work.push_back({&f,f.path,registered});
             }
             const auto finish=[&](Work &item){
@@ -3713,20 +3721,25 @@ void Engine::RetryLoop(){
         else if(status==200&&response=="3"){Progress(job,job->view.total);SetState(job,State::Completed);}
         else if(status==200&&response=="8"){job->remotePaused=false;job->paused=false;job->retryDeadline=Now()+30000;std::lock_guard lock(mutex_);job->view.activity=L"等待浏览器继续保存";}
         else if(status==410){job->cancel=true;SetState(job,State::Cancelled,L"接收端已取消本次传输");}
+        else if(status==404){{std::lock_guard lock(mutex_);job->offerApproved=false;}SetState(job,State::Failed,L"接收端批次授权已失效，请重新发送");}
         else if(status==200){if(job->remotePaused){job->remotePaused=false;job->paused=false;job->retryDeadline=Now()+30000;}SendOne(item.peer,item.path,job->view.name,job);}
-        bool retry=false;{std::lock_guard lock(mutex_);if(job->view.state!=State::Completed&&!job->cancel){if(job->retryExpired){job->view.state=State::Failed;job->view.error=L"传输失败超时（自动重试已达 30 秒）";job->view.activity.clear();}else if(!PermanentTransferFailure(job->view.error)){job->view.state=State::Waiting;job->view.activity=L"独立通道自动重试中";TraceJobLocked(job);retry=true;}}if(!retry){job->retryDeadline=0;job->view.activity.clear();}}
+        bool retry=false;{std::lock_guard lock(mutex_);if(job->view.state!=State::Completed&&!job->cancel){if(job->retryExpired){job->view.state=State::Failed;job->view.error=L"传输失败超时（自动重试已达 30 秒）";job->view.activity.clear();}else if(status!=404&&!PermanentTransferFailure(job->view.error)){job->view.state=State::Waiting;job->view.activity=L"独立通道自动重试中";TraceJobLocked(job);retry=true;}}if(!retry){job->retryDeadline=0;job->view.activity.clear();}}
         if(retry){item.nextAt=Now()+400;std::lock_guard lock(mutex_);retryQueue_.push_back(item);retryCv_.notify_one();}
         else if(job->retryExpired||PermanentTransferFailure(job->view.error)){std::wstring reason;{std::lock_guard lock(mutex_);reason=job->view.error;}std::string ignored;BatchCommand(item.peer,"/api/batch-status",job->batchId,job->webUpload+"\t5\t"+Hex(Utf8(reason))+"\n",ignored,{});}
     }
 }
 bool Engine::RetryTransfer(uint64_t id, std::wstring &error) {
     std::shared_ptr<Job> retry;Peer retryPeer;fs::path retryPath;
-    {std::lock_guard lock(mutex_);for(auto &previous:jobs_)if(previous->view.id==id&&previous->view.state==State::Failed&&!previous->view.receiving&&previous->view.canRetry&&!previous->retryDeadline){
+    {std::lock_guard lock(mutex_);for(auto &previous:jobs_)if(previous->view.id==id&&previous->view.state==State::Failed&&!previous->view.receiving&&previous->view.canRetry&&!previous->retryDeadline&&previous->offerApproved&&!previous->hidden&&!PermanentTransferFailure(previous->view.error)){
         const auto peer=std::find_if(peers_.begin(),peers_.end(),[&](const auto &p){return p.id==previous->targetId;});
         if(peer==peers_.end()){error=L"原目标设备已离线";return false;}
-        retryPeer=*peer;retryPath=previous->archiveFile?previous->archiveFile->path:previous->view.savedPath;
+        retryPath=previous->archiveFile?previous->archiveFile->path:(previous->archivePlan?previous->archiveSource:previous->view.savedPath);
+        std::error_code ec;
+        if(retryPath.empty()||!fs::exists(retryPath,ec)||ec){error=L"原文件已移动或删除，请重新选择文件";return false;}
+        for(const auto &other:jobs_)if(other->view.state<State::Completed&&other->targetId==previous->targetId&&other->webUpload==previous->webUpload&&!previous->webUpload.empty()){error=L"此文件已有进行中的发送任务";return false;}
+        retryPeer=*peer;
         retry=std::make_shared<Job>();retry->view=previous->view;retry->view.id=nextJob_++;retry->view.state=State::Waiting;retry->view.done=0;retry->view.error.clear();retry->view.removed=false;retry->view.folderStopped=false;
-        retry->batchId=previous->batchId;retry->batchItem=previous->batchItem;retry->webUpload=previous->webUpload;retry->folderId=previous->folderId;retry->targetId=previous->targetId;retry->senderName=previous->senderName;retry->archiveSource=previous->archiveSource;retry->archiveFile=previous->archiveFile;retry->archivePlan=previous->archivePlan;retry->fileIdentity=previous->fileIdentity;retry->hasIdentity=previous->hasIdentity;previous->hidden=true;break;
+        retry->batchId=previous->batchId;retry->batchItem=previous->batchItem;retry->webUpload=previous->webUpload;retry->folderId=previous->folderId;retry->targetId=previous->targetId;retry->senderName=previous->senderName;retry->archiveSource=previous->archiveSource;retry->archiveFile=previous->archiveFile;retry->archivePlan=previous->archivePlan;retry->fileIdentity=previous->fileIdentity;retry->hasIdentity=previous->hasIdentity;retry->offerApproved=previous->offerApproved;previous->hidden=true;break;
     }if(retry)jobs_.push_back(retry);}
     if(retry){QueueRetry(retryPeer,retryPath,retry);return true;}
     Peer target; fs::path source;

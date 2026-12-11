@@ -26,11 +26,16 @@ constexpr int Devices = 100, Drop = 101, Settings = 102, Refresh = 103, ConnectP
               OpenUrl = 106, Tasks = 107, Cancel = 108, Clear = 109, Accept = 110, Reject = 111,
               OpenFolder = 112, WebService = 113, Delete = 114, PingPeer = 115, NotePeer = 116, Partial = 117, SelectFiles = 118, SelectFolder = 119, ToggleAuto = 120,
               AllTasks = 121, SentTasks = 122, ReceivedTasks = 123, PendingRequests = 124, SelectAllRequests = 125, ShowQr = 126;
-constexpr COLORREF Ink = RGB(23, 27, 36), Muted = RGB(107, 116, 133), Line = RGB(220, 226, 234);
-const D2D1_COLOR_F Accent = D2D1::ColorF(0x2164F3), AccentLight = D2D1::ColorF(0xDFE9FC),
-    Success = D2D1::ColorF(0x08A344), PendingSurface = D2D1::ColorF(0xFFF8E9),
-    TextInk = D2D1::ColorF(0x171B24), TextMuted = D2D1::ColorF(0x6B7485),
-    SoftBorder = D2D1::ColorF(0xDCE2EA), SideSurface = D2D1::ColorF(0xF1F4F7);
+constexpr COLORREF Ink = RGB(17, 17, 17), Muted = RGB(122, 122, 122), Line = RGB(226, 226, 226);
+const D2D1_COLOR_F Accent = D2D1::ColorF(0x1D4ED8), AccentHover = D2D1::ColorF(0x1740B5),
+    AccentActive = D2D1::ColorF(0x123394), AccentLight = D2D1::ColorF(0xEFEFEF),
+    Success = D2D1::ColorF(0x171717), PendingSurface = D2D1::ColorF(0xF8F8F8),
+    TextInk = D2D1::ColorF(0x111111), TextSecondary = D2D1::ColorF(0x525252),
+    TextMuted = D2D1::ColorF(0x7A7A7A), TextFaint = D2D1::ColorF(0xA6A6A6),
+    SoftBorder = D2D1::ColorF(0xE2E2E2), StrongBorder = D2D1::ColorF(0xCCCCCC),
+    SideSurface = D2D1::ColorF(0xF6F6F6), SurfaceSubtle = D2D1::ColorF(0xFAFAFA),
+    SurfaceElevated = D2D1::ColorF(0xF2F2F2), SurfaceHover = D2D1::ColorF(0xEAEAEA),
+    Obsidian = D2D1::ColorF(0x171717), ObsidianHover = D2D1::ColorF(0x2B2B2B);
 RECT WindowWorkArea(HWND window = nullptr) {
     POINT cursor{};
     GetCursorPos(&cursor);
@@ -65,9 +70,9 @@ struct App {
     uint64_t pingStarted = 0;
     bool dropEnabled = false;
     HFONT font = nullptr, smallFont = nullptr, titleFont = nullptr;
-    HBRUSH white = CreateSolidBrush(RGB(255, 255, 255)), gray = CreateSolidBrush(RGB(241, 244, 247)), pendingBrush = CreateSolidBrush(RGB(255, 248, 233)),
-           surface = CreateSolidBrush(RGB(249, 249, 249)), pingBrush = CreateSolidBrush(RGB(210, 210, 210));
-    HBRUSH footerBrush = CreateSolidBrush(RGB(249, 250, 252));
+    HBRUSH white = CreateSolidBrush(RGB(255, 255, 255)), gray = CreateSolidBrush(RGB(246, 246, 246)), pendingBrush = CreateSolidBrush(RGB(248, 248, 248)),
+           surface = CreateSolidBrush(RGB(250, 250, 250)), pingBrush = CreateSolidBrush(RGB(210, 210, 210));
+    HBRUSH footerBrush = CreateSolidBrush(RGB(247, 247, 247));
     ID2D1Factory *factory = nullptr;
     ID2D1HwndRenderTarget *target = nullptr;
     ID2D1DCRenderTarget *controlTarget = nullptr;
@@ -138,9 +143,9 @@ struct App {
             DeleteObject(smallFont);
         if (titleFont)
             DeleteObject(titleFont);
-        font = MakeFont(15);
-        smallFont = MakeFont(13);
-        titleFont = MakeFont(22, FW_BOLD);
+        font = MakeFont(14);
+        smallFont = MakeFont(12);
+        titleFont = MakeFont(20, FW_SEMIBOLD);
         EnumChildWindows(
             window,
             [](HWND h, LPARAM p) {
@@ -301,23 +306,23 @@ struct App {
                             reinterpret_cast<IUnknown **>(&write));
         if (write) {
             write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 15, L"zh-CN",
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.5f, L"zh-CN",
                                     &normal);
             write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13, L"zh-CN",
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.f, L"zh-CN",
                                     &captionFormat);
-            write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_BOLD,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 28, L"zh-CN",
+            write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 22.f, L"zh-CN",
                                     &heading);
             write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 18, L"zh-CN",
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 15.5f, L"zh-CN",
                                     &section);
             write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 15, L"zh-CN", &strongFormat);
-            write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_BOLD,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 24, L"zh-CN", &brandFormat);
-            write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_BOLD,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 22, L"zh-CN", &heroFormat);
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.5f, L"zh-CN", &strongFormat);
+            write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 20.f, L"zh-CN", &brandFormat);
+            write->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 18.5f, L"zh-CN", &heroFormat);
             for (auto *format : {normal, captionFormat, heading, section, strongFormat, brandFormat, heroFormat}) {
                 IDWriteInlineObject *ellipsis = nullptr;
                 if (format && SUCCEEDED(write->CreateEllipsisTrimmingSign(format, &ellipsis))) {
@@ -399,25 +404,25 @@ struct App {
         const int hostTop = height - statusBarH - 62;
         const int connectRowTop = hostTop - 48;
         const int toolsTop = connectRowTop - (compact ? 56 : 82);
-        peerRowHeight = compact ? 62 : 68;
-        Move(devices, sidePad, 116, sideContentW, std::max(peerRowHeight, toolsTop - 116 - 10));
-        SendMessageW(devices, LB_SETITEMHEIGHT, 0, Px(shownPeers.empty() ? 60.f : static_cast<float>(peerRowHeight)));
-        Move(refreshButton, sidebarWidth - sidePad - 30, 79, 30, 30);
+        peerRowHeight = compact ? 60 : 64;
+        Move(devices, sidePad, 76, sideContentW, std::max(peerRowHeight, toolsTop - 76 - 10));
+        SendMessageW(devices, LB_SETITEMHEIGHT, 0, Px(shownPeers.empty() ? 58.f : static_cast<float>(peerRowHeight)));
+        Move(refreshButton, sidebarWidth - sidePad - 32, 24, 32, 32);
         const int toolBtnW = (sideContentW - 8) / 2;
         const int toolBtnY = connectRowTop - 46;
         Move(pingButton, sidePad, toolBtnY, toolBtnW, 36);
         Move(noteButton, sidePad + toolBtnW + 8, toolBtnY, sideContentW - toolBtnW - 8, 36);
         Move(connectButton, sidePad, connectRowTop + 6, sideContentW, 36);
 
-        // Top header bar (y = 18..64, height = 46), aligned with sidebar brand block.
-        const int settingsW = 84, autoW = 128;
-        Move(settingsButton, right - settingsW, 23, settingsW, 36);
-        Move(autoButton, right - settingsW - 12 - autoW, 23, autoW, 36);
+        // Top header rail (y = 18..62, height = 44), aligned horizontally with sidebar header.
+        const int settingsW = 82, autoW = 124;
+        Move(settingsButton, right - settingsW, 22, settingsW, 36);
+        Move(autoButton, right - settingsW - 12 - autoW, 22, autoW, 36);
 
-        dropTop = 80;
-        dropHeight = compact ? 136 : height < 780 ? 176 : 204;
+        dropTop = 76;
+        dropHeight = compact ? 138 : height < 780 ? 176 : 204;
         if (pending) dropHeight = std::min(dropHeight, compact ? 92 : 148);
-        const int requestRowHeight = compact ? 44 : 52;
+        const int requestRowHeight = compact ? 44 : 50;
         footerY = height - statusBarH - 14 - 44;
         const int maxRequestRows = std::max(1, (footerY - 14 - (width >= 1160 ? 80 : 100) - (dropTop + dropHeight + 16) - (compact ? 48 : 52) - 56) / requestRowHeight);
         const int requestRows = static_cast<int>(std::clamp<size_t>(approvals.rows.size(), 1, std::min(5, maxRequestRows)));
@@ -425,19 +430,19 @@ struct App {
         requestTop = dropTop + dropHeight + 16;
         Move(drop, left, dropTop, right - left, dropHeight);
 
-        // Center the upload icon, title, subtitle, and button row symmetrically inside the drop zone.
+        // Center the upload plinth, title, subtitle, and button row symmetrically inside the drop zone.
         const int btnH = pending ? 34 : 38;
         const int btnW = 128;
         int btnY = dropTop + dropHeight - btnH - 16;
         if (dropHeight >= 170) {
-            const int contentH = 38 + 10 + 30 + 4 + 22 + 16 + btnH;
-            btnY = dropTop + (dropHeight - contentH) / 2 + 38 + 10 + 30 + 4 + 22 + 16;
+            const int contentH = 40 + 10 + 26 + 4 + 20 + 16 + btnH;
+            btnY = dropTop + (dropHeight - contentH) / 2 + 40 + 10 + 26 + 4 + 20 + 16;
         } else if (dropHeight >= 120) {
-            const int contentH = 28 + 4 + 22 + 12 + btnH;
-            btnY = dropTop + (dropHeight - contentH) / 2 + 28 + 4 + 22 + 12;
+            const int contentH = 26 + 4 + 20 + 12 + btnH;
+            btnY = dropTop + (dropHeight - contentH) / 2 + 26 + 4 + 20 + 12;
         } else {
-            const int contentH = 26 + 8 + btnH;
-            btnY = dropTop + (dropHeight - contentH) / 2 + 26 + 8;
+            const int contentH = 24 + 8 + btnH;
+            btnY = dropTop + (dropHeight - contentH) / 2 + 24 + 8;
         }
         Move(filesButton, center - btnW - 6, btnY, btnW, btnH);
         Move(sendFolderButton, center + 6, btnY, btnW, btnH);
@@ -445,11 +450,11 @@ struct App {
         jobTop = (pending ? requestTop + requestHeight : dropTop + dropHeight) + 16 + 32 + 12;
         const int reqHeaderH = compact ? 32 : 34;
         const int reqHeaderY = requestTop + (compact ? 6 : 8);
-        Move(request, left + 14, reqHeaderY, std::max(100, right - left - 332), reqHeaderH);
+        Move(request, left + 16, reqHeaderY, std::max(100, right - left - 332), reqHeaderH);
         Move(selectAllRequests, right - 294, reqHeaderY, 76, reqHeaderH);
         Move(reject, right - 208, reqHeaderY, 84, reqHeaderH);
         Move(accept, right - 114, reqHeaderY, 100, reqHeaderH);
-        Move(requestList, left + 12, requestTop + (compact ? 42 : 46), right - left - 24, requestRows * requestRowHeight);
+        Move(requestList, left + 14, requestTop + (compact ? 42 : 46), right - left - 26, requestRows * requestRowHeight);
         SendMessageW(requestList, LB_SETITEMHEIGHT, 0, Px(static_cast<float>(requestRowHeight)));
         ShowWindow(request, pending ? SW_SHOW : SW_HIDE);
         ShowWindow(requestList, pending ? SW_SHOW : SW_HIDE);
@@ -460,10 +465,10 @@ struct App {
         ShowWindow(deleteButton, SW_HIDE);
 
         const int barY = jobTop - 44, barH = 32;
-        const int filterWidth = width >= 1160 ? 86 : 58;
-        Move(allButton, left + 92, barY, filterWidth, barH);
-        Move(sentButton, left + 92 + filterWidth + 8, barY, filterWidth, barH);
-        Move(receivedButton, left + 92 + (filterWidth + 8) * 2, barY, filterWidth, barH);
+        const int filterWidth = width >= 1160 ? 84 : 58;
+        Move(allButton, left + 86, barY, filterWidth, barH);
+        Move(sentButton, left + 86 + filterWidth + 6, barY, filterWidth, barH);
+        Move(receivedButton, left + 86 + (filterWidth + 6) * 2, barY, filterWidth, barH);
         Move(clearButton, right - 96, barY, 96, barH);
         ShowWindow(cancel, SW_HIDE);
 
@@ -742,73 +747,69 @@ struct App {
         const bool compact = height < 720;
         const float toolsTop = connectRowTop - (compact ? 56.f : 82.f);
 
-        // Sidebar and dividers
+        // Sidebar and structural hairlines
         c.BoxColor(0, 0, sideW, static_cast<float>(height) - statusBarH, 0, SideSurface);
-        c.BoxColor(0, static_cast<float>(height) - statusBarH, static_cast<float>(width), statusBarH, 0, D2D1::ColorF(0xF9FAFC));
-        c.Line(sideW, 0, sideW, static_cast<float>(height) - statusBarH, .89f, 1);
-        c.Line(0, static_cast<float>(height) - statusBarH, static_cast<float>(width), static_cast<float>(height) - statusBarH, .90f, 1);
+        c.BoxColor(0, static_cast<float>(height) - statusBarH, static_cast<float>(width), statusBarH, 0, D2D1::ColorF(0xF7F7F7));
+        c.LineColor(sideW - 0.5f, 0, sideW - 0.5f, static_cast<float>(height) - statusBarH, D2D1::ColorF(0xE6E6E6), 1.f);
+        c.LineColor(0, static_cast<float>(height) - statusBarH + 0.5f, static_cast<float>(width), static_cast<float>(height) - statusBarH + 0.5f, D2D1::ColorF(0xE6E6E6), 1.f);
 
-        // Brand block (y = 18..64, aligned with main header bar)
-        c.Box(sidePad, 19, 44, 44, 10, .19f);
-        c.Icon(0, sidePad + 10.f, 29.f, 1.f, 1.f);
-        c.TextColor(L"传", sidePad + 54.f, 18.f, sideW - sidePad * 2 - 54.f, 25.f, brandFormat, TextInk);
-        c.TextColor(L"局域网文件传输", sidePad + 54.f, 43.f, sideW - sidePad * 2 - 54.f, 19.f, captionFormat, TextMuted);
-
-        // Device list header (y = 78..110)
-        c.TextColor(L"设备列表", sidePad, 78.f, sideW - sidePad * 2 - 86.f, 32.f, section, TextInk);
+        // Device list header (aligned directly on the top rail y = 18..62, brand logo removed)
+        c.TextColor(L"设备列表", sidePad, 18.f, sideW - sidePad * 2 - 84.f, 44.f, section, TextInk);
         const auto onlineCount = std::count_if(shownPeers.begin(), shownPeers.end(), [](const Peer &p) { return p.online; });
         const std::wstring countText = static_cast<size_t>(onlineCount) == shownPeers.size()
             ? std::to_wstring(shownPeers.size())
             : std::to_wstring(onlineCount) + L"/" + std::to_wstring(shownPeers.size());
-        c.TextColor(countText, sideW - sidePad - 82.f, 78.f, 46.f, 32.f, captionFormat, TextMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        c.TextColor(countText, sideW - sidePad - 82.f, 18.f, 44.f, 44.f, captionFormat, TextMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
 
-        // Sidebar tools & host info (all icons at x = 28, all text at x = 60)
-        c.Line(sidePad, toolsTop, sideW - sidePad, toolsTop, .86f, 1);
+        // Sidebar tools & host info
+        c.LineColor(sidePad, toolsTop, sideW - sidePad, toolsTop, D2D1::ColorF(0xE5E5E5), 1.f);
         if (!compact) c.TextColor(L"设备工具", sidePad, toolsTop + 10.f, sideW - sidePad * 2, 20.f, captionFormat, TextMuted);
-        c.Line(sidePad, connectRowTop, sideW - sidePad, connectRowTop, .86f, 1);
-        c.Line(sidePad, hostTop, sideW - sidePad, hostTop, .86f, 1);
-        c.Icon(1, sidePad + 12.f, hostTop + (62.f - 22.f) * 0.5f, .30f, 22.f / 24.f);
-        c.TextColor(snapshot.config.name, sidePad + 44.f, hostTop + 11.f, sideW - sidePad * 2 - 44.f, 21.f, strongFormat, TextInk);
+        c.LineColor(sidePad, connectRowTop, sideW - sidePad, connectRowTop, D2D1::ColorF(0xE5E5E5), 1.f);
+        c.LineColor(sidePad, hostTop, sideW - sidePad, hostTop, D2D1::ColorF(0xE5E5E5), 1.f);
+        c.Icon(1, sidePad + 10.f, hostTop + (62.f - 20.f) * 0.5f, .24f, 20.f / 24.f);
+        c.TextColor(snapshot.config.name, sidePad + 42.f, hostTop + 11.f, sideW - sidePad * 2 - 42.f, 21.f, strongFormat, TextInk);
         c.TextColor(snapshot.addresses.empty() ? L"未检测到局域网地址" : Wide(snapshot.addresses.front()),
-                    sidePad + 44.f, hostTop + 34.f, sideW - sidePad * 2 - 44.f, 18.f, captionFormat, TextMuted);
+                    sidePad + 42.f, hostTop + 34.f, sideW - sidePad * 2 - 42.f, 18.f, captionFormat, TextMuted);
 
-        // Main top header bar: Target device card (y = 18..64, aligned with Auto Receive & Settings on the right)
-        const float targetW = std::max(120.f, (right - 84.f - 12.f - 128.f - 14.f) - left);
-        c.BoxColor(left, 18.f, targetW, 46.f, 8.f, SideSurface, SoftBorder);
+        // Main top header bar: Target device card (y = 18..62, aligned with sidebar header & top controls)
+        const float targetW = std::max(120.f, (right - 82.f - 12.f - 124.f - 14.f) - left);
+        c.BoxColor(left + 0.5f, 18.5f, targetW - 1.f, 43.f, 8.f, D2D1::ColorF(0xF7F7F7), SoftBorder);
         const Peer *selectedPeer = nullptr;
         for (const auto &peer : shownPeers) if (peer.id == peerId) { selectedPeer = &peer; break; }
-        c.Icon(selectedPeer && selectedPeer->browser ? 12 : 1, left + 14.f, 18.f + (46.f - 20.f) * 0.5f,
-               selectedPeer ? (selectedPeer->online ? .28f : .52f) : .48f, 20.f / 24.f);
+        c.Icon(selectedPeer && selectedPeer->browser ? 12 : 1, left + 14.f, 18.f + (44.f - 19.f) * 0.5f,
+               selectedPeer ? (selectedPeer->online ? .16f : .54f) : .52f, 19.f / 24.f);
         if (selectedPeer) {
             const bool isOnline = selectedPeer->online;
-            const std::wstring pillText = isOnline ? L"在线" : L"离线 · 待上线发送";
-            const float pillTextW = ui::Canvas::MeasureTextWidth(write, pillText, captionFormat, 200.f);
-            const float pillW = std::max(52.f, pillTextW + 28.f);
-            const float pillX = left + targetW - 12.f - pillW;
-            const float textW = std::max(40.f, pillX - (left + 44.f) - 10.f);
+            const std::wstring stateText = isOnline ? L"在线" : L"离线 · 待上线发送";
+            const float stateTextW = ui::Canvas::MeasureTextWidth(write, stateText, captionFormat, 200.f);
+            const float stateW = std::max(36.f, stateTextW + 6.f);
+            const float stateX = left + targetW - 14.f - stateW;
+            const float dividerX = stateX - 12.f;
+            const float textW = std::max(40.f, dividerX - (left + 42.f) - 12.f);
             const std::wstring targetSummary = L"目标设备：" + selectedPeer->name + L"  ·  " + Wide(selectedPeer->ip);
-            c.TextColor(targetSummary, left + 44.f, 18.f, textW, 46.f, strongFormat, TextInk);
-            c.BoxColor(pillX, 18.f + (46.f - 22.f) * 0.5f, pillW, 22.f, 11.f,
-                       isOnline ? D2D1::ColorF(0xE6F7EC) : D2D1::ColorF(0xE8EDF3));
-            c.CircleColor(pillX + 11.f, 41.f, 3.2f, isOnline ? Success : D2D1::ColorF(0x8A94A6));
-            c.TextColor(pillText, pillX + 18.f, 18.f, pillW - 24.f, 46.f, captionFormat,
-                        isOnline ? Success : D2D1::ColorF(0x5B6472), DWRITE_TEXT_ALIGNMENT_CENTER);
+            c.TextColor(targetSummary, left + 42.f, 18.f, textW, 44.f, strongFormat, TextInk);
+            c.LineColor(dividerX, 29.f, dividerX, 51.f, D2D1::ColorF(0xDFDFDF), 1.f);
+            c.TextColor(stateText, stateX, 18.f, stateW, 44.f, captionFormat,
+                        isOnline ? TextInk : TextMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
         } else {
-            c.TextColor(L"目标设备：请先在左侧选择设备", left + 44.f, 18.f, targetW - 56.f, 46.f, strongFormat, TextMuted);
+            c.TextColor(L"目标设备：请先在左侧选择设备", left + 42.f, 18.f, targetW - 56.f, 44.f, normal, TextMuted);
         }
 
         if (pending) {
-            c.BoxColor(left, static_cast<float>(requestTop), right - left, static_cast<float>(requestHeight), 8, PendingSurface, D2D1::ColorF(0xF4CE77));
+            c.BoxColor(left + 0.5f, static_cast<float>(requestTop) + 0.5f, right - left - 1.f,
+                       static_cast<float>(requestHeight) - 1.f, 8.f, PendingSurface, StrongBorder);
+            c.BoxColor(left + 1.f, static_cast<float>(requestTop) + 10.f, 3.f,
+                       std::max(8.f, static_cast<float>(requestHeight) - 20.f), 1.5f, Obsidian);
         }
 
         // Transfer section header (aligned with filter buttons at y = jobTop - 44, h = 32)
-        c.TextColor(L"本次传输", left, static_cast<float>(jobTop - 44), 88.f, 32.f, section, TextInk);
+        c.TextColor(L"本次传输", left, static_cast<float>(jobTop - 44), 82.f, 32.f, section, TextInk);
 
         // Bottom footer container (y = footerY, h = 44)
-        c.BoxColor(left, static_cast<float>(footerY), right - left, 44.f, 8.f, D2D1::ColorF(0xF9FAFC), SoftBorder);
+        c.BoxColor(left + 0.5f, static_cast<float>(footerY) + 0.5f, right - left - 1.f, 43.f, 8.f, D2D1::ColorF(0xF7F7F7), SoftBorder);
         if (webDividerX > left) {
-            c.Line(static_cast<float>(webDividerX), static_cast<float>(footerY + 10),
-                   static_cast<float>(webDividerX), static_cast<float>(footerY + 34), .87f, 1);
+            c.LineColor(static_cast<float>(webDividerX), static_cast<float>(footerY + 11),
+                        static_cast<float>(webDividerX), static_cast<float>(footerY + 33), D2D1::ColorF(0xE0E0E0), 1.f);
         }
     }
     void Paint() {
@@ -836,7 +837,7 @@ struct App {
         bool side =
             d.CtlID == Devices || d.CtlID == Refresh || d.CtlID == ConnectPeer || d.CtlID == PingPeer || d.CtlID == NotePeer;
         bool modal = GetParent(d.hwndItem) != window;
-        float background = modal || d.CtlID == CopyUrl || d.CtlID == OpenUrl ? 1.f : side ? .963f : 1.f;
+        float background = modal || d.CtlID == CopyUrl || d.CtlID == OpenUrl ? 1.f : side ? (246.f / 255.f) : 1.f;
         Buffered(d.hDC, d.rcItem, background,
                  [&](ui::Canvas &c, float w, float h) { DrawControl(c, d, w, h, background); });
     }
@@ -891,76 +892,73 @@ struct App {
         bool keyboardFocus = (d.itemState & ODS_FOCUS) && !(d.itemState & ODS_NOFOCUSRECT);
         if(d.CtlID==SelectAllRequests) {
             c.BoxColor(0,0,w,h,0,PendingSurface);const bool checked=approvals.All();
-            c.BoxColor(4,(h-16)/2,16,16,3,checked?Accent:D2D1::ColorF(0xFFFFFF),keyboardFocus?Accent:SoftBorder);
+            c.BoxColor(4,(h-16)/2,16,16,3,checked?Obsidian:D2D1::ColorF(0xFFFFFF),keyboardFocus?Obsidian:StrongBorder);
             if(checked)c.TextColor(L"✓",4,(h-20)/2,16,20,captionFormat,D2D1::ColorF(0xFFFFFF),DWRITE_TEXT_ALIGNMENT_CENTER);
-            else if(approvals.Selected())c.BoxColor(8,(h-4)/2,8,4,1,Accent);
+            else if(approvals.Selected())c.BoxColor(8,(h-4)/2,8,4,1,Obsidian);
             c.TextColor(L"全选",28,0,w-28,h,captionFormat,TextInk);return;
         }
         if(d.CtlID==PendingRequests) {
             c.BoxColor(0,0,w,h,0,PendingSurface);
             if(d.itemID<approvals.rows.size()) {
                 const auto &row=approvals.rows[d.itemID];const bool checked=approvals.Checked(row);
-                c.BoxColor(1,1,w-2,h-2,4,row.sender?D2D1::ColorF(0xF0F3F9):D2D1::ColorF(0xFFFFFF),keyboardFocus?Accent:SoftBorder);
+                c.BoxColor(1,1,w-2,h-2,5,row.sender?D2D1::ColorF(0xEFEFEF):D2D1::ColorF(0xFFFFFF),keyboardFocus?Obsidian:SoftBorder);
                 if(row.sender) {
                     c.TextColor(approvals.collapsed.contains(row.peer)?L"›":L"⌄",7,0,22,h,strongFormat,TextMuted,DWRITE_TEXT_ALIGNMENT_CENTER);
-                    c.Icon(1,34,(h-21)/2,.42f,.85f);c.TextColor(row.peer,64,0,w-224,h,strongFormat,TextInk);
+                    c.Icon(1,34,(h-19)/2,.26f,19.f/24.f);c.TextColor(row.peer,62,0,w-220,h,strongFormat,TextInk);
                     c.TextColor(std::to_wstring(row.count)+L" 项",w-142,0,86,h,captionFormat,TextMuted,DWRITE_TEXT_ALIGNMENT_TRAILING);
                 } else {
-                    c.Icon(row.folder?3:2,36,(h-20)/2,.43f,.85f);c.TextColor(row.name,66,0,w-260,h,captionFormat,TextInk);
+                    c.Icon(row.folder?3:2,36,(h-18)/2,.36f,18.f/24.f);c.TextColor(row.name,64,0,w-256,h,captionFormat,TextInk);
                     c.TextColor(FormatBytes(row.total),w-180,0,124,h,captionFormat,TextMuted,DWRITE_TEXT_ALIGNMENT_TRAILING);
                 }
-                c.BoxColor(w-35,(h-17)/2,17,17,3,checked?Accent:D2D1::ColorF(0xFFFFFF),SoftBorder);
+                c.BoxColor(w-35,(h-17)/2,17,17,3,checked?Obsidian:D2D1::ColorF(0xFFFFFF),checked?Obsidian:StrongBorder);
                 if(checked)c.TextColor(L"✓",w-35,(h-22)/2,17,22,captionFormat,D2D1::ColorF(0xFFFFFF),DWRITE_TEXT_ALIGNMENT_CENTER);
             }return;
         }
         if (d.CtlID == Devices) {
             c.BoxColor(0, 0, w, h, 0, SideSurface);
             if (shownPeers.empty()) {
-                c.BoxColor(0, 2, w, h - 4, 8, D2D1::ColorF(0xF8FAFC), SoftBorder);
-                c.Icon(1, 12.f, (h - 20.f) * 0.5f, .48f, 20.f / 24.f);
-                const float textTop = (h - 38.f) * 0.5f;
-                c.TextColor(L"未发现可用设备", 44.f, textTop, w - 56.f, 19.f, strongFormat, TextMuted);
-                c.TextColor(L"可刷新或手动连接", 44.f, textTop + 19.f, w - 56.f, 19.f, captionFormat, TextMuted);
+                c.BoxColor(0.5f, 2.5f, w - 1.f, h - 5.f, 8.f, D2D1::ColorF(0xFCFCFC), SoftBorder);
+                c.Icon(1, 12.f, (h - 19.f) * 0.5f, .52f, 19.f / 24.f);
+                const float textTop = (h - 36.f) * 0.5f;
+                c.TextColor(L"未发现可用设备", 42.f, textTop, w - 54.f, 18.f, strongFormat, TextSecondary);
+                c.TextColor(L"可刷新或手动连接", 42.f, textTop + 18.f, w - 54.f, 18.f, captionFormat, TextMuted);
             } else if (d.itemID < shownPeers.size()) {
                 auto &p = shownPeers[d.itemID];
                 const bool online = p.online;
-                const D2D1_COLOR_F cardFill = selected ? AccentLight : (online ? D2D1::ColorF(0xF8FAFC) : D2D1::ColorF(0xEEF1F5));
-                const D2D1_COLOR_F cardBorder = keyboardFocus ? Accent : selected ? D2D1::ColorF(0xBBD1FA) : D2D1::ColorF(0xE2E7EF);
-                c.BoxColor(0, 3, w, h - 6, 8, cardFill, cardBorder);
-                if (selected) c.BoxColor(1, 13, 3, h - 26, 1.5f, Accent);
-                c.Icon(p.browser ? 12 : 1, 12.f, (h - 22.f) * 0.5f, online ? .28f : .56f, 22.f / 24.f);
+                const D2D1_COLOR_F cardFill = selected ? D2D1::ColorF(0xFFFFFF) : (online ? D2D1::ColorF(0xFAFAFA) : D2D1::ColorF(0xF1F1F1));
+                const D2D1_COLOR_F cardBorder = keyboardFocus ? Obsidian : selected ? D2D1::ColorF(0xD2D2D2) : D2D1::ColorF(0xE8E8E8);
+                c.BoxColor(0.5f, 3.5f, w - 1.f, h - 7.f, 8.f, cardFill, cardBorder);
+                if (selected) c.BoxColor(1.5f, 13.f, 2.5f, h - 26.f, 1.25f, Obsidian);
+                c.Icon(p.browser ? 12 : 1, 12.f, (h - 19.f) * 0.5f, online ? .16f : .58f, 19.f / 24.f);
 
-                // Row 1: Device name + Online/Offline pill
-                const float row1Y = h * 0.5f - 21.f;
+                // Row 1: Device name + plain typographic online/offline label (no pill, no dot)
+                const float row1Y = h * 0.5f - 19.f;
                 const float row2Y = h * 0.5f + 2.f;
-                const float statusW = 50.f;
-                const float statusX = w - 10.f - statusW;
-                c.TextColor(p.name, 44.f, row1Y, std::max(24.f, statusX - 50.f), 20.f, strongFormat,
-                            online ? TextInk : D2D1::ColorF(0x525B6B));
-                c.BoxColor(statusX, row1Y + 1.f, statusW, 18.f, 9.f,
-                           online ? D2D1::ColorF(0xE5F6EB) : D2D1::ColorF(0xE3E7EE));
-                c.CircleColor(statusX + 10.f, row1Y + 10.f, 3.f, online ? Success : D2D1::ColorF(0x8E97A6));
-                c.TextColor(online ? L"在线" : L"离线", statusX + 16.f, row1Y + 1.f, statusW - 20.f, 18.f, captionFormat,
-                            online ? Success : D2D1::ColorF(0x646E7D), DWRITE_TEXT_ALIGNMENT_CENTER);
+                const float statusW = 34.f;
+                const float statusX = w - 11.f - statusW;
+                c.TextColor(p.name, 42.f, row1Y, std::max(24.f, statusX - 48.f), 19.f, strongFormat,
+                            online ? TextInk : TextSecondary);
+                c.TextColor(online ? L"在线" : L"离线", statusX, row1Y, statusW, 19.f, captionFormat,
+                            online ? TextInk : TextFaint, DWRITE_TEXT_ALIGNMENT_TRAILING);
 
                 // Row 2: IP (+ note) + Platform label
                 const std::wstring platLabel = PeerLabel(p);
-                const float platW = std::min(74.f, ui::Canvas::MeasureTextWidth(write, platLabel, captionFormat, 80.f) + 4.f);
-                const float platX = w - 10.f - platW;
+                const float platW = std::min(72.f, ui::Canvas::MeasureTextWidth(write, platLabel, captionFormat, 80.f) + 4.f);
+                const float platX = w - 11.f - platW;
                 auto note = engine.GetNote(p.ip);
                 const std::wstring addrText = Wide(p.ip) + (note.empty() ? L"" : L" · " + note);
-                c.TextColor(addrText, 44.f, row2Y, std::max(24.f, platX - 50.f), 19.f, captionFormat, TextMuted);
-                c.TextColor(platLabel, platX, row2Y, platW, 19.f, captionFormat, D2D1::ColorF(0x7B8598), DWRITE_TEXT_ALIGNMENT_TRAILING);
+                c.TextColor(addrText, 42.f, row2Y, std::max(24.f, platX - 48.f), 18.f, captionFormat, TextMuted);
+                c.TextColor(platLabel, platX, row2Y, platW, 18.f, captionFormat, TextFaint, DWRITE_TEXT_ALIGNMENT_TRAILING);
             }
             return;
         }
         if (d.CtlID == Tasks) {
             if (shownJobs.empty()) {
-                c.BoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 8, D2D1::ColorF(0xFFFFFF), SoftBorder);
-                const float contentH = 24.f + 10.f + 22.f;
+                c.BoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 10.f, D2D1::ColorF(0xFFFFFF), SoftBorder);
+                const float contentH = 22.f + 10.f + 20.f;
                 const float startY = std::max(12.f, (h - contentH) * 0.5f);
-                c.Icon(2, (w - 24.f) * 0.5f, startY, .55f, 1.f);
-                c.TextColor(L"暂无传输任务", 16.f, startY + 34.f, w - 32.f, 22.f, normal, TextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+                c.Icon(2, (w - 22.f) * 0.5f, startY, .62f, 22.f / 24.f);
+                c.TextColor(L"暂无传输任务", 16.f, startY + 32.f, w - 32.f, 20.f, normal, TextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
             } else if (d.itemID < shownJobs.size()) {
                 auto &j = shownJobs[d.itemID];
                 const bool wide = width >= 1160;
@@ -968,46 +966,46 @@ struct App {
                 const bool completed = j.state == State::Completed;
                 if (j.childRow) {
                     const float indent=24.f+std::min(8u,j.depth)*24.f;
-                    c.BoxColor(1,0,w-2,h,0,selected?D2D1::ColorF(0xEDF3FF):D2D1::ColorF(0xFFFFFF));
-                    c.Line(20,h-1,w-20,h-1,.94f,1);
+                    c.BoxColor(1,0,w-2,h,0,selected?D2D1::ColorF(0xF5F5F5):D2D1::ColorF(0xFFFFFF));
+                    c.LineColor(20,h-0.5f,w-20,h-0.5f,D2D1::ColorF(0xEFEFEF),1.f);
                     const bool open=j.directoryRow&&expandedFolders.contains(j.group+"|"+Utf8(j.treePath));
-                    const float lineY=j.directoryRow?(h-28)/2:7.f;
-                    if(j.directoryRow)c.Chevron(indent+4,h/2,open);
-                    c.BoxColor(indent+19,lineY,28,28,6,j.directoryRow?D2D1::ColorF(0xFFF4D8):D2D1::ColorF(0xF1F4F8));
-                    c.Icon(j.directoryRow?3:2,indent+23,lineY+4,j.directoryRow?.43f:.53f,.8f);
-                    const float nameX=indent+58,statusX=w-178,sizeX=statusX-124;
-                    c.TextColor(j.name,nameX,lineY,std::max(24.f,sizeX-nameX-20),28,captionFormat,TextInk);
-                    c.TextColor(FormatBytes(j.total),sizeX,lineY,104,28,captionFormat,TextMuted,DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    const float lineY=j.directoryRow?(h-26)/2:7.f;
+                    if(j.directoryRow)c.Chevron(indent+4,h/2,open,.45f);
+                    c.BoxColor(indent+19,lineY,26,26,6,j.directoryRow?D2D1::ColorF(0xEEEEEE):D2D1::ColorF(0xF5F5F5));
+                    c.Icon(j.directoryRow?3:2,indent+23.5f,lineY+4.5f,j.directoryRow?.26f:.44f,17.f/24.f);
+                    const float nameX=indent+56,statusX=w-174,sizeX=statusX-120;
+                    c.TextColor(j.name,nameX,lineY,std::max(24.f,sizeX-nameX-18),26,captionFormat,TextInk);
+                    c.TextColor(FormatBytes(j.total),sizeX,lineY,102,26,captionFormat,TextMuted,DWRITE_TEXT_ALIGNMENT_TRAILING);
                     const bool complete=j.state==State::Completed,failed=j.state==State::Failed;
                     const auto stateLabel=j.directoryRow?(complete?L"已完成  ":failed?L"有失败  ":L"")+std::to_wstring(j.completedFiles)+L" / "+std::to_wstring(j.folderCount):TransferAction(j);
-                    c.BoxColor(statusX,lineY,158,28,14,complete?D2D1::ColorF(0xEAF7EF):failed?D2D1::ColorF(0xFFF0E9):D2D1::ColorF(0xF1F4F8));
-                    c.TextColor(stateLabel,statusX+8,lineY,142,28,captionFormat,complete?Success:failed?D2D1::ColorF(0xB4523B):TextMuted,DWRITE_TEXT_ALIGNMENT_CENTER);
+                    c.TextColor(stateLabel,statusX,lineY,154,26,captionFormat,complete||failed?TextInk:TextMuted,DWRITE_TEXT_ALIGNMENT_TRAILING);
                     if(!j.directoryRow){
                         const double percent=j.total?100.0*j.done/j.total:j.state==State::Completed?100:0;
-                        if(j.state==State::Running){const float track=std::min(160.f,std::max(40.f,w-nameX-275));c.BoxColor(nameX,42,track,5,2.5f,D2D1::ColorF(0xDEE3EC));if(percent>0)c.BoxColor(nameX,42,track*static_cast<float>(std::min(100.0,percent))/100,5,2.5f,Accent);c.TextColor((j.done&&percent<.1?L"<0.1":std::to_wstring(static_cast<unsigned>(percent)))+std::wstring(L"% · ")+FormatBytes(static_cast<uint64_t>(j.speed))+L"/s",nameX+track+12,31,w-nameX-track-26,25,captionFormat,TextMuted);}
-                        else c.TextColor(j.error.empty()?FormatBytes(j.done)+L" / "+FormatBytes(j.total):j.error,nameX,31,w-nameX-14,25,captionFormat,j.state==State::Failed?D2D1::ColorF(0xB4523B):TextMuted);
+                        if(j.state==State::Running){const float track=std::min(160.f,std::max(40.f,w-nameX-275));c.BoxColor(nameX,41,track,4,2.f,D2D1::ColorF(0xE8E8E8));if(percent>0)c.BoxColor(nameX,41,track*static_cast<float>(std::min(100.0,percent))/100,4,2.f,Obsidian);c.TextColor((j.done&&percent<.1?L"<0.1":std::to_wstring(static_cast<unsigned>(percent)))+std::wstring(L"% · ")+FormatBytes(static_cast<uint64_t>(j.speed))+L"/s",nameX+track+12,30,w-nameX-track-26,24,captionFormat,TextMuted);}
+                        else c.TextColor(j.error.empty()?FormatBytes(j.done)+L" / "+FormatBytes(j.total):j.error,nameX,30,w-nameX-14,24,captionFormat,j.state==State::Failed?TextInk:TextMuted);
                     }
                     return;
                 }
                 const float rowLeft = j.childRow ? 24.f : 1.f;
-                c.BoxColor(rowLeft, 1, w - rowLeft - 1, h - 2, 4,
-                           selected ? D2D1::ColorF(0xFAFCFF) : active?D2D1::ColorF(0xF4F8FF):D2D1::ColorF(0xF3F4F6), keyboardFocus ? Accent : SoftBorder);
-                c.BoxColor(rowLeft+1,5,4,h-10,2,active?Accent:D2D1::ColorF(0xBCC4D0));
-                if (j.childRow) c.Line(18, 0, 18, h, .86f, 1);
+                c.BoxColor(rowLeft + 0.5f, 1.5f, w - rowLeft - 2.f, h - 3.f, 7.f,
+                           selected ? D2D1::ColorF(0xFFFFFF) : active ? D2D1::ColorF(0xFFFFFF) : SurfaceSubtle,
+                           keyboardFocus ? Obsidian : active ? D2D1::ColorF(0xDCDCDC) : D2D1::ColorF(0xEAEAEA));
+                c.BoxColor(rowLeft + 1.5f, 8.f, 3.f, h - 16.f, 1.5f, active ? Obsidian : D2D1::ColorF(0xCCCCCC));
+                if (j.childRow) c.LineColor(18, 0, 18, h, D2D1::ColorF(0xE5E5E5), 1.f);
                 const float actionX = w - 154, indent = j.childRow ? 24.f : 0.f;
                 const float titleX = wide ? 210.f + indent : 46.f + indent;
                 const float statusX = wide ? std::max(376.f, w * .47f) : titleX;
                 const float statusWidth = std::max(36.f, actionX - statusX - 18);
                 if (wide) {
-                    c.BoxColor(14 + indent, 23, 34, 34, 17, j.receiving ? D2D1::ColorF(0xE3F7EA) : D2D1::ColorF(0xE4EDFF));
-                    c.Icon(j.receiving ? 0 : 7, 19 + indent, 28, j.receiving ? .34f : .31f);
-                    c.TextColor(j.receiving ? L"接收" : L"发送", 61 + indent, 13, 126, 25, strongFormat, TextInk);
-                    c.TextColor((j.receiving ? L"来自 " : L"至 ") + j.peer, 61 + indent, 40, 104, 24, captionFormat, TextMuted);
+                    c.BoxColor(14 + indent, 24, 32, 32, 8, SurfaceElevated);
+                    c.Icon(j.receiving ? 0 : 7, 21 + indent, 31, .20f, 18.f / 24.f);
+                    c.TextColor(j.receiving ? L"接收" : L"发送", 58 + indent, 14, 126, 24, strongFormat, TextInk);
+                    c.TextColor((j.receiving ? L"来自 " : L"至 ") + j.peer, 58 + indent, 40, 108, 22, captionFormat, TextMuted);
                 }
-                c.Icon(j.folderRow ? 3 : 2, wide ? 172.f + indent : 14.f + indent, wide ? 24.f : 16.f, .36f, wide ? 1.25f : 1.f);
+                c.Icon(j.folderRow ? 3 : 2, wide ? 174.f + indent : 14.f + indent, wide ? 28.f : 17.f, .28f, wide ? 22.f / 24.f : 19.f / 24.f);
                 const float titleWidth = wide ? statusX - titleX - 15 : actionX - titleX - 14;
-                if(j.folderRow)c.Chevron(titleX+4,wide?25.f:20.f,expandedFolders.contains(j.group));
-                c.TextColor(j.name,titleX+(j.folderRow?20.f:0.f),wide?12.f:7.f,titleWidth-(j.folderRow?20.f:0.f),27,strongFormat,TextInk);
+                if(j.folderRow)c.Chevron(titleX+4,wide?25.f:20.f,expandedFolders.contains(j.group),.42f);
+                c.TextColor(j.name,titleX+(j.folderRow?18.f:0.f),wide?13.f:8.f,titleWidth-(j.folderRow?18.f:0.f),26,strongFormat,TextInk);
                 std::wstring metadata = j.folderRow ? std::to_wstring(j.completedFiles)+L"/"+std::to_wstring(j.folderCount)+L" 项 · "+FormatBytes(j.done)+L"/"+FormatBytes(j.total) : FormatBytes(j.total);
                 metadata=(active?L"进行中 · ":L"已结束 · ")+metadata;
                 if(j.folderRow&&j.skippedFiles)metadata+=L" · 跳过 "+std::to_wstring(j.skippedFiles)+L" 个文件";
@@ -1015,29 +1013,29 @@ struct App {
                 if (j.cancelledFiles) metadata += L" · "+std::to_wstring(j.cancelledFiles)+L" 个未完成";
                 if (j.folderRow && active && j.transferringFiles) metadata += L" · "+FormatBytes(static_cast<uint64_t>(j.speed))+L"/s";
                 if (!wide) metadata = (j.receiving ? L"接收 · " : L"发送 · ") + j.peer + L" · " + metadata;
-                c.TextColor(metadata, titleX, wide ? 40.f : 34.f, j.folderRow&&wide?actionX-titleX-12:titleWidth, 25, captionFormat, TextMuted);
+                c.TextColor(metadata, titleX, wide ? 40.f : 34.f, j.folderRow&&wide?actionX-titleX-12:titleWidth, 24, captionFormat, TextMuted);
                 const auto statusLabel=j.error.empty()?TransferAction(j):j.error;
                 const auto progressLabel=(j.state==State::Running&&!j.paused&&!j.folderRow?FormatBytes(static_cast<uint64_t>(j.speed))+L"/s · ":L"")+statusLabel;
                 if (active) {
                     const float fraction = j.total ? static_cast<float>(std::min(1.0, static_cast<double>(j.done) / j.total)) : 0;
                     if (wide) {
                         const float trackWidth = std::max(8.f, statusWidth - 48);
-                        c.BoxColor(statusX, 25, trackWidth, 10, 5, D2D1::ColorF(0xDEE3EC));
-                        if (fraction > 0) c.BoxColor(statusX, 25, trackWidth * fraction, 10, 5, Accent);
-                        c.TextColor(j.done && fraction*100<.1f ? L"<0.1%" : std::to_wstring(static_cast<unsigned>(fraction * 100)) + L"%", statusX + trackWidth + 6, 15, 48, 28, captionFormat, TextInk);
+                        c.BoxColor(statusX, 27, trackWidth, 6, 3, D2D1::ColorF(0xE8E8E8));
+                        if (fraction > 0) c.BoxColor(statusX, 27, trackWidth * fraction, 6, 3, Obsidian);
+                        c.TextColor(j.done && fraction*100<.1f ? L"<0.1%" : std::to_wstring(static_cast<unsigned>(fraction * 100)) + L"%", statusX + trackWidth + 6, 16, 48, 28, captionFormat, TextInk);
                         if(!j.folderRow)c.TextColor(progressLabel,
                                     statusX, 42, statusWidth, 22, captionFormat, TextMuted);
                     } else {
                         const float trackWidth = std::max(8.f, actionX - titleX - 10);
-                        c.BoxColor(titleX, h - 12, trackWidth, 5, 2.5f, D2D1::ColorF(0xDEE3EC));
-                        if (fraction > 0) c.BoxColor(titleX, h - 12, trackWidth * fraction, 5, 2.5f, Accent);
+                        c.BoxColor(titleX, h - 11, trackWidth, 4, 2.f, D2D1::ColorF(0xE8E8E8));
+                        if (fraction > 0) c.BoxColor(titleX, h - 11, trackWidth * fraction, 4, 2.f, Obsidian);
                     }
                 } else if (wide) {
                     const auto label=j.folderRow?(j.state==State::Failed?L"部分失败":TransferAction(j)):j.error.empty()?completed?(j.receiving?L"接收完成":L"发送完成"):TransferAction(j):j.error;
-                    c.TextColor(label,statusX,j.folderRow?11.f:22.f,statusWidth,j.folderRow?27.f:34.f,normal,completed?Success:TextMuted);
+                    c.TextColor(label,statusX,j.folderRow?12.f:23.f,statusWidth,j.folderRow?26.f:32.f,normal,completed?TextInk:TextMuted);
                 }
                 if (!wide) c.TextColor(j.folderRow?(j.error.empty()?StateText(j.state,j.receiving):j.error):progressLabel, titleX, 59,
-                                      titleWidth, 22, captionFormat, completed ? Success : TextMuted);
+                                      titleWidth, 22, captionFormat, completed ? TextInk : TextMuted);
                 if (j.folderRow && active) {
                     const auto detail = j.currentAction + (j.currentFile.empty() ? L"" : L"：" + j.currentFile)+
                         (j.currentTransferring?L"  ·  "+FormatBytes(j.currentDone)+L" / "+FormatBytes(j.currentTotal):L"")+
@@ -1046,73 +1044,79 @@ struct App {
                     write->CreateEllipsisTrimmingSign(captionFormat,&ellipsis);
                     const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER,L'\\',1};
                     captionFormat->SetTrimming(&trimming,ellipsis);
-                    c.TextColor(detail,titleX,wide?72.f:84.f,w-titleX-24,22,captionFormat,Accent);
+                    c.TextColor(detail,titleX,wide?72.f:84.f,w-titleX-24,22,captionFormat,TextSecondary);
                     const DWRITE_TRIMMING restoreTrim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};captionFormat->SetTrimming(&restoreTrim,ellipsis);
                     if(ellipsis)ellipsis->Release();
                 }
-                c.BoxColor(actionX, (h - 38) / 2, 92, 38, 5, D2D1::ColorF(0xF9FAFC), SoftBorder);
+                c.BoxColor(actionX + 0.5f, (h - 34) / 2 + 0.5f, 91, 33, 6, D2D1::ColorF(0xFFFFFF), SoftBorder);
                 const bool retry = j.canRetry && !j.receiving && j.state >= State::Cancelled;
-                c.TextColor(active?(j.paused?L"继续":L"暂停"):retry ? L"重试" : L"打开文件夹", actionX + 3, (h - 38) / 2, 86, 38, captionFormat,
-                            !active&&!retry && j.savedPath.empty() ? D2D1::ColorF(0xA3AAB5) : Accent, DWRITE_TEXT_ALIGNMENT_CENTER);
-                c.BoxColor(w - 58, (h - 38) / 2, 50, 38, 5, D2D1::ColorF(0xF9FAFC), SoftBorder);
-                c.TextColor(active ? L"取消" : L"删除", w - 56, (h - 38) / 2, 46, 38, captionFormat, Accent, DWRITE_TEXT_ALIGNMENT_CENTER);
+                c.TextColor(active?(j.paused?L"继续":L"暂停"):retry ? L"重试" : L"打开文件夹", actionX + 3, (h - 34) / 2, 86, 34, captionFormat,
+                            !active&&!retry && j.savedPath.empty() ? TextFaint : TextInk, DWRITE_TEXT_ALIGNMENT_CENTER);
+                c.BoxColor(w - 57.5f, (h - 34) / 2 + 0.5f, 49, 33, 6, D2D1::ColorF(0xFFFFFF), SoftBorder);
+                c.TextColor(active ? L"取消" : L"删除", w - 56, (h - 34) / 2, 46, 34, captionFormat, TextSecondary, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
             return;
         }
         if (d.CtlID == ToggleAuto) {
-            const float switchW = 42.f, switchH = 22.f;
+            const float switchW = 40.f, switchH = 22.f;
             const float switchX = w - switchW;
             c.TextColor(L"自动接收", 0, 0, switchX - 10.f, h, normal, TextInk, DWRITE_TEXT_ALIGNMENT_TRAILING);
-            c.BoxColor(switchX, (h - switchH) * 0.5f, switchW, switchH, switchH * 0.5f,
-                       snapshot.config.autoReceive ? Accent : D2D1::ColorF(0xB0B7C3));
+            const D2D1_COLOR_F trackColor = snapshot.config.autoReceive
+                ? (hover ? ObsidianHover : Obsidian)
+                : (hover ? D2D1::ColorF(0xC0C0C0) : D2D1::ColorF(0xD4D4D4));
+            c.BoxColor(switchX, (h - switchH) * 0.5f, switchW, switchH, switchH * 0.5f, trackColor);
             c.Circle(snapshot.config.autoReceive ? switchX + switchW - 11.f : switchX + 11.f, h * 0.5f, 8.f, 1.f, true);
             return;
         }
         if (d.CtlID == AllTasks || d.CtlID == SentTasks || d.CtlID == ReceivedTasks) {
             const bool active = taskFilter == static_cast<int>(d.CtlID) - AllTasks;
-            c.BoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 6, active ? Accent : D2D1::ColorF(0xF1F4F8));
+            c.BoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 6.f,
+                       active ? (hover ? ObsidianHover : Obsidian) : (hover ? SurfaceHover : SurfaceElevated),
+                       keyboardFocus ? Obsidian : D2D1::ColorF(0, 0.f));
             wchar_t label[64]{}; GetWindowTextW(d.hwndItem, label, 64);
-            c.TextColor(label, 0, 0, w, h, captionFormat, active ? D2D1::ColorF(0xFFFFFF) : TextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            c.TextColor(label, 0, 0, w, h, captionFormat, active ? D2D1::ColorF(0xFFFFFF) : TextSecondary, DWRITE_TEXT_ALIGNMENT_CENTER);
             return;
         }
         if (d.CtlID == Drop) {
-            c.DashedBoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 8,
-                             disabled ? D2D1::ColorF(0xFAFBFD) : hover ? D2D1::ColorF(0xF5F9FF) : D2D1::ColorF(0xFDFEFF),
-                             keyboardFocus ? Accent : D2D1::ColorF(0xC5D0E1));
+            c.DashedBoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 10.f,
+                             disabled ? SurfaceSubtle : hover ? D2D1::ColorF(0xF5F5F5) : D2D1::ColorF(0xFCFCFC),
+                             keyboardFocus ? Obsidian : StrongBorder);
             const float btnH = pending ? 34.f : 38.f;
             if (h >= 170.f) {
-                const float iconSize = 38.f;
-                const float contentH = iconSize + 10.f + 30.f + 4.f + 22.f + 16.f + btnH;
+                const float tile = 40.f;
+                const float contentH = tile + 10.f + 26.f + 4.f + 20.f + 16.f + btnH;
                 const float startY = (h - contentH) * 0.5f;
-                c.Icon(7, (w - iconSize) * 0.5f, startY, disabled ? .65f : .34f, iconSize / 24.f);
-                c.TextColor(L"拖入文件或文件夹", 20.f, startY + iconSize + 10.f, w - 40.f, 30.f,
-                            heroFormat, disabled ? TextMuted : TextInk, DWRITE_TEXT_ALIGNMENT_CENTER);
-                c.TextColor(displayedPeer, 20.f, startY + iconSize + 44.f, w - 40.f, 22.f,
+                c.BoxColor((w - tile) * 0.5f, startY, tile, tile, 10.f, disabled ? D2D1::ColorF(0xF3F3F3) : SurfaceElevated);
+                const float iconSize = 20.f;
+                c.Icon(7, (w - iconSize) * 0.5f, startY + (tile - iconSize) * 0.5f, disabled ? .64f : .16f, iconSize / 24.f);
+                c.TextColor(L"拖入文件或文件夹", 20.f, startY + tile + 10.f, w - 40.f, 26.f,
+                            heroFormat, disabled ? TextFaint : TextInk, DWRITE_TEXT_ALIGNMENT_CENTER);
+                c.TextColor(displayedPeer, 20.f, startY + tile + 40.f, w - 40.f, 20.f,
                             captionFormat, TextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
             } else if (h >= 120.f) {
-                const float contentH = 28.f + 4.f + 22.f + 12.f + btnH;
-                const float startY = (h - contentH) * 0.5f;
-                c.TextColor(L"拖入文件或文件夹", 20.f, startY, w - 40.f, 28.f,
-                            section, disabled ? TextMuted : TextInk, DWRITE_TEXT_ALIGNMENT_CENTER);
-                c.TextColor(displayedPeer, 20.f, startY + 32.f, w - 40.f, 22.f,
-                            captionFormat, TextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
-            } else {
-                const float contentH = 26.f + 8.f + btnH;
+                const float contentH = 26.f + 4.f + 20.f + 12.f + btnH;
                 const float startY = (h - contentH) * 0.5f;
                 c.TextColor(L"拖入文件或文件夹", 20.f, startY, w - 40.f, 26.f,
-                            section, disabled ? TextMuted : TextInk, DWRITE_TEXT_ALIGNMENT_CENTER);
+                            section, disabled ? TextFaint : TextInk, DWRITE_TEXT_ALIGNMENT_CENTER);
+                c.TextColor(displayedPeer, 20.f, startY + 30.f, w - 40.f, 20.f,
+                            captionFormat, TextMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+            } else {
+                const float contentH = 24.f + 8.f + btnH;
+                const float startY = (h - contentH) * 0.5f;
+                c.TextColor(L"拖入文件或文件夹", 20.f, startY, w - 40.f, 24.f,
+                            section, disabled ? TextFaint : TextInk, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
             return;
         }
         if (d.CtlID == OpenFolder && GetParent(d.hwndItem) == window) {
-            c.BoxColor(0, 0, w, h, 0, D2D1::ColorF(0xF9FAFC));
-            c.BoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 6, selected ? AccentLight : hover ? D2D1::ColorF(0xEAF0FA) : D2D1::ColorF(0xF9FAFC),
-                       keyboardFocus ? Accent : D2D1::ColorF(0, 0.f));
-            const float iconSize = 16.f;
-            c.Icon(3, 8.f, (h - iconSize) * 0.5f, .35f, iconSize / 24.f);
-            const float actionW = 72.f;
-            c.TextColor(L"接收目录：" + snapshot.config.receiveDir.wstring(), 32.f, 0, std::max(20.f, w - 32.f - actionW - 10.f), h, captionFormat, TextMuted);
-            c.TextColor(L"查看 / 修改", w - actionW - 6.f, 0, actionW, h, captionFormat, Accent, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            c.BoxColor(0, 0, w, h, 0, D2D1::ColorF(0xF7F7F7));
+            c.BoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 6.f, selected ? D2D1::ColorF(0xE4E4E4) : hover ? D2D1::ColorF(0xECECEC) : D2D1::ColorF(0xF7F7F7),
+                       keyboardFocus ? Obsidian : D2D1::ColorF(0, 0.f));
+            const float iconSize = 15.f;
+            c.Icon(3, 8.f, (h - iconSize) * 0.5f, .32f, iconSize / 24.f);
+            const float actionW = 68.f;
+            c.TextColor(L"接收目录：" + snapshot.config.receiveDir.wstring(), 30.f, 0, std::max(20.f, w - 30.f - actionW - 10.f), h, captionFormat, TextMuted);
+            c.TextColor(L"查看 / 修改", w - actionW - 6.f, 0, actionW, h, captionFormat, TextInk, DWRITE_TEXT_ALIGNMENT_TRAILING);
             return;
         }
         wchar_t text[100]{}; GetWindowTextW(d.hwndItem, text, 100);
@@ -1120,31 +1124,41 @@ struct App {
         const bool side = d.CtlID == Refresh || d.CtlID == PingPeer || d.CtlID == NotePeer || d.CtlID == ConnectPeer;
         const bool footerBtn = !modal && (d.CtlID == WebService || d.CtlID == ShowQr || d.CtlID == CopyUrl || d.CtlID == OpenUrl);
         if (side && !modal) c.BoxColor(0, 0, w, h, 0, SideSurface);
-        else if (footerBtn) c.BoxColor(0, 0, w, h, 0, D2D1::ColorF(0xF9FAFC));
+        else if (footerBtn) c.BoxColor(0, 0, w, h, 0, D2D1::ColorF(0xF7F7F7));
         const bool solid = d.CtlID == Accept || d.CtlID == SelectFiles || (modal && d.CtlID == 9);
         const bool quiet = d.CtlID == Refresh || d.CtlID == ConnectPeer || d.CtlID == Clear;
-        D2D1_COLOR_F fill = disabled && solid ? D2D1::ColorF(0xE5EBF6) : solid ? (selected ? D2D1::ColorF(0x144CC8) : hover ? D2D1::ColorF(0x1556E0) : Accent)
-                           : hover ? D2D1::ColorF(0xEAF0FA) : quiet ? (side ? SideSurface : D2D1::ColorF(0xFFFFFF)) : D2D1::ColorF(0xFFFFFF);
-        c.BoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 6, fill, keyboardFocus ? Accent : quiet ? D2D1::ColorF(0, 0.f) : d.CtlID == SelectFolder ? (disabled ? SoftBorder : Accent) : SoftBorder);
-        const auto color = disabled ? D2D1::ColorF(0x9AA3B3) : solid ? D2D1::ColorF(0xFFFFFF) : d.CtlID == SelectFolder ? Accent : TextInk;
-        const float iconGray = disabled ? .64f : solid ? 1.f : d.CtlID == SelectFolder ? .28f : .31f;
+        D2D1_COLOR_F fill = disabled && solid ? D2D1::ColorF(0xEFEFEF)
+                           : solid ? (selected ? AccentActive : hover ? AccentHover : Accent)
+                           : disabled ? (quiet ? (side ? SideSurface : D2D1::ColorF(0xFFFFFF)) : D2D1::ColorF(0xF5F5F5))
+                           : selected ? D2D1::ColorF(0xE4E4E4)
+                           : hover ? SurfaceHover
+                           : quiet ? (side ? SideSurface : D2D1::ColorF(0xFFFFFF))
+                           : D2D1::ColorF(0xFFFFFF);
+        D2D1_COLOR_F border = keyboardFocus ? Obsidian
+                             : solid ? (disabled ? SoftBorder : D2D1::ColorF(0, 0.f))
+                             : quiet ? D2D1::ColorF(0, 0.f)
+                             : disabled ? D2D1::ColorF(0xE8E8E8)
+                             : hover ? StrongBorder
+                             : SoftBorder;
+        c.BoxColor(0.5f, 0.5f, w - 1.f, h - 1.f, 7.f, fill, border);
+        const auto color = disabled ? TextFaint : solid ? D2D1::ColorF(0xFFFFFF) : quiet ? (hover ? TextInk : TextSecondary) : TextInk;
+        const float iconGray = disabled ? .65f : solid ? 1.f : quiet ? (hover ? .14f : .40f) : .20f;
         if (d.CtlID == SelectFiles || d.CtlID == SelectFolder) {
-            c.IconText(write, d.CtlID == SelectFiles ? 2 : 3, text, 0, 0, w, h, normal, color, iconGray, 16.f, 6.f, true);
+            c.IconText(write, d.CtlID == SelectFiles ? 2 : 3, text, 0, 0, w, h, normal, color, iconGray, 15.f, 6.f, true);
             return;
         }
         const int glyph = d.CtlID == WebService ? 8 : d.CtlID == PingPeer ? 9 : d.CtlID == NotePeer ? 10 : d.CtlID == Settings ? 4
                         : d.CtlID == Refresh ? 6 : d.CtlID == ConnectPeer ? 5 : d.CtlID == Clear ? 11 : -1;
         if (glyph >= 0) {
             if (d.CtlID == Refresh) {
-                const float iconSize = 17.f;
+                const float iconSize = 16.f;
                 c.Icon(glyph, (w - iconSize) * 0.5f, (h - iconSize) * 0.5f, iconGray, iconSize / 24.f);
             } else if (d.CtlID == ConnectPeer) {
-                // Align vertically with device card icon (x = 12) and text (x = 44)
-                const float iconSize = 18.f;
+                const float iconSize = 17.f;
                 c.Icon(glyph, 12.f, (h - iconSize) * 0.5f, iconGray, iconSize / 24.f);
-                c.TextColor(text, 44.f, 0, std::max(0.f, w - 50.f), h, normal, color);
+                c.TextColor(text, 42.f, 0, std::max(0.f, w - 48.f), h, normal, color);
             } else {
-                const float iconSize = d.CtlID == Clear ? 15.f : 16.f;
+                const float iconSize = d.CtlID == Clear ? 14.f : 15.f;
                 auto *btnFont = (d.CtlID == Clear || d.CtlID == WebService) ? captionFormat : normal;
                 c.IconText(write, glyph, text, 0, 0, w, h, btnFont, color, iconGray, iconSize, 6.f, true);
             }
@@ -1155,7 +1169,7 @@ struct App {
         const auto updateState = updater.Get();
         if ((d.hwndItem == settingsButton && updateState.settingsUnread) ||
             (modal && d.CtlID == 17 && updateState.updateUnread))
-            c.BoxColor(w - 11, 4, 7, 7, 3.5f, D2D1::ColorF(0xE5484D));
+            c.BoxColor(w - 11, 4, 6, 6, 3.f, D2D1::ColorF(0xD9383A));
     }
 
     void SendPaths(const std::vector<fs::path> &files) {
@@ -1519,16 +1533,17 @@ struct Modal {
         app.Buffered(ps.hdc, r, 1, [&](ui::Canvas &c, float w, float) {
             if(qr || updating)return;
             for (auto &r : editFrames)
-                c.Box(r.left, r.top, r.right - r.left, r.bottom - r.top, 7, 1, .84f);
-            c.Line(24,
-                   web || directory ? 184.f
-                   : settings ? 408.f : approval ? 420.f
-                              : 152.f,
-                   w - 24,
-                   web || directory ? 184.f
-                   : settings ? 408.f : approval ? 420.f
-                              : 152.f,
-                   .9f, 1);
+                c.BoxColor(r.left + 0.5f, r.top + 0.5f, r.right - r.left - 1.f, r.bottom - r.top - 1.f, 6.f,
+                           D2D1::ColorF(0xFFFFFF), StrongBorder);
+            c.LineColor(24,
+                        web || directory ? 184.f
+                        : settings ? 408.f : approval ? 420.f
+                                   : 152.f,
+                        w - 24,
+                        web || directory ? 184.f
+                        : settings ? 408.f : approval ? 420.f
+                                   : 152.f,
+                        SoftBorder, 1.f);
         });
         if(qr&&qrCode){
             const int count=qrCode->getSize(),step=std::max(1,app.Px(272.f)/(count+8));
@@ -1982,8 +1997,8 @@ LRESULT CALLBACK WindowProc(HWND h, UINT message, WPARAM w, LPARAM l) {
         return TRUE;
     case WM_CTLCOLORSTATIC: {
         if (reinterpret_cast<HWND>(l) == app->flash) { SetBkColor(reinterpret_cast<HDC>(w), RGB(210,210,210)); return reinterpret_cast<LRESULT>(app->pingBrush); }
-        if (reinterpret_cast<HWND>(l) == app->request) { SetTextColor(reinterpret_cast<HDC>(w), Muted); SetBkColor(reinterpret_cast<HDC>(w), RGB(255,248,233)); return reinterpret_cast<LRESULT>(app->pendingBrush); }
-        if (reinterpret_cast<HWND>(l) == app->webAddress || reinterpret_cast<HWND>(l) == app->status) { SetTextColor(reinterpret_cast<HDC>(w), Muted); SetBkColor(reinterpret_cast<HDC>(w), RGB(249,250,252)); return reinterpret_cast<LRESULT>(app->footerBrush); }
+        if (reinterpret_cast<HWND>(l) == app->request) { SetTextColor(reinterpret_cast<HDC>(w), Ink); SetBkColor(reinterpret_cast<HDC>(w), RGB(248, 248, 248)); return reinterpret_cast<LRESULT>(app->pendingBrush); }
+        if (reinterpret_cast<HWND>(l) == app->webAddress || reinterpret_cast<HWND>(l) == app->status) { SetTextColor(reinterpret_cast<HDC>(w), Muted); SetBkColor(reinterpret_cast<HDC>(w), RGB(247, 247, 247)); return reinterpret_cast<LRESULT>(app->footerBrush); }
         SetTextColor(reinterpret_cast<HDC>(w), Muted);
         SetBkColor(reinterpret_cast<HDC>(w), RGB(255, 255, 255));
         return reinterpret_cast<LRESULT>(app->white);
@@ -2165,7 +2180,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
         return 7;
     }
     DWORD corner = 2;
-    COLORREF caption = RGB(249, 249, 249), border = RGB(226, 226, 226);
+    COLORREF caption = RGB(255, 255, 255), border = RGB(226, 226, 226);
     DwmSetWindowAttribute(window, 33, &corner, sizeof(corner));
     DwmSetWindowAttribute(window, 35, &caption, sizeof(caption));
     DwmSetWindowAttribute(window, 34, &border, sizeof(border));
